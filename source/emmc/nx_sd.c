@@ -24,7 +24,12 @@
 extern sdmmc_t sd_sdmmc;
 extern sdmmc_storage_t sd_storage;
 
+#ifdef EMUMMC_FORCE_SDR104
+/* Test build: start at SDR104 so DDR200 is never tried, even at boot. */
+#define SD_DEFAULT_SPEED SD_UHS_SDR104
+#else
 #define SD_DEFAULT_SPEED SD_UHS_DDR208
+#endif
 
 static u32  sd_mode = SD_DEFAULT_SPEED;
 
