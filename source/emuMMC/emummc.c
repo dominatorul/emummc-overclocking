@@ -748,6 +748,11 @@ static uint64_t controller_write(int mmc_id, unsigned int sector, unsigned int n
             sdmmc_storage_write(&sd_storage, sector, num_sectors, buf);
         /* A failed write may still have left data in the cache. */
         sd_cache_wrote();
+        /* Some cards take the enable and then fail writes. Retry once
+           with the cache turned off. */
+        if (!ok && sd_cache_write_failed(&sd_storage))
+            ok = nand ? emummc_read_write_inner(buf, sector, num_sectors, true) :
+                sdmmc_storage_write(&sd_storage, sector, num_sectors, buf);
         if (nand && !sd_cache_flush(&sd_storage))
             ok = false;
         if (!nand && ok && num_sectors <= DdrSmallWriteBlocks)

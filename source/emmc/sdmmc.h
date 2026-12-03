@@ -131,6 +131,7 @@ int sd_storage_ext_reg(sdmmc_storage_t *storage, bool write, u32 arg, void *buf)
 /* SD 6.0 card write cache (sd_cache.c). */
 void sd_cache_prepare_write(sdmmc_storage_t *storage, bool can_flush);
 void sd_cache_wrote(void);
+bool sd_cache_write_failed(sdmmc_storage_t *storage);
 bool sd_cache_flush(sdmmc_storage_t *storage);
 void sd_cache_power_lost(void);
 bool sd_cache_idle_due(u64 now);

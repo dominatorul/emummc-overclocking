@@ -81,6 +81,7 @@ static void make_card(bool cache)
 static void reset(void)
 {
     sd_cache_power_lost();
+    cache.off = false; /* a restart */
     commands = flush_polls = flushes = flush_failures = enables = failures = lost = 0;
     fail_from = ~0u;
 }
@@ -133,6 +134,35 @@ int main(void)
     sd_cache_prepare_write(&card, true);
     assert(commands == before);
 
+    /* A write that fails with the cache on flushes it, turns it off on the
+       card, asks for a retry and keeps the cache off for this boot. */
+    reset();
+    sd_cache_prepare_write(&card, true);
+    assert(cache.enabled && perf[260] == 1);
+    sd_cache_wrote();
+    assert(sd_cache_write_failed(&card));
+    assert(!cache.enabled && perf[260] == 0 && flushes == 1 && status == DdrCacheWriteFailed);
+    assert(!sd_cache_idle_due(~0ull) && !sd_cache_write_failed(&card));
+    sd_cache_power_lost();
+    before = commands;
+    sd_cache_prepare_write(&card, true);
+    assert(commands == before && !cache.enabled);
+
+    /* A failed enable isn't tried again after a power cycle. */
+    reset();
+    fail_from = 2;
+    sd_cache_prepare_write(&card, true);
+    assert(failures == 1 && status == DdrCacheEnableFailed);
+    fail_from = ~0u;
+    sd_cache_power_lost();
+    before = commands;
+    sd_cache_prepare_write(&card, true);
+    assert(commands == before);
+
+    /* A failed write without the cache is not the cache's fault. */
+    reset();
+    assert(!sd_cache_write_failed(&card) && !cache.off);
+
     /* Cards without a cache, or without CMD48, are left alone. */
     reset();
     make_card(false);
@@ -140,6 +170,9 @@ int main(void)
     assert(!cache.enabled && commands == 2 && status == DdrCacheUnsupported);
     sd_cache_wrote();
     assert(!sd_cache_idle_due(~0ull));
+    sd_cache_power_lost();
+    sd_cache_prepare_write(&card, true);
+    assert(commands == 2); /* not probed again after a power cycle */
     reset();
     make_card(true);
     card.scr.cmds = 0;
@@ -153,5 +186,5 @@ int main(void)
     sd_cache_prepare_write(&card, true);
     assert(!cache.enabled && !commands && status == DdrCacheNoBuffer);
 
-    puts("SD write cache probes, enables, flushes on idle, retries failed flushes and handles power loss");
+    puts("SD write cache probes, enables, flushes on idle, retries failed flushes, handles power loss and gives up after failed writes");
 }

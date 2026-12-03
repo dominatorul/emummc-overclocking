@@ -44,7 +44,8 @@ CACHE_STATUS = ('never probed (no SD write yet)', 'watchdog thread not running',
                 'CMD48 general information read failed', 'general information header invalid',
                 'no performance enhancement extension', 'performance register read failed',
                 'card offers no cache', 'enabled', 'enable command failed',
-                'enable readback failed', 'card ignored the enable')
+                'enable readback failed', 'card ignored the enable',
+                'turned off after a failed SD write')
 STREAM_FLAGS = ((1, 'served'), (2, 'waited'), (4, 'miss'), (8, 'side'), (16, 'restart'),
                 (32, 'issued'), (64, 'skip'), (128, 'no-free-half'))
 

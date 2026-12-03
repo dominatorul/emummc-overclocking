@@ -22,7 +22,7 @@ void ddr_trace_cache(enum DdrCacheEvent event, u64 detail);
 enum DdrCacheStatus { DdrCacheNoWatchdog = 1, DdrCacheNoBuffer, DdrCacheNoCmd48,
     DdrCacheInfoFailed, DdrCacheBadInfo, DdrCacheNoExtension, DdrCachePerfFailed,
     DdrCacheUnsupported, DdrCacheEnabled, DdrCacheEnableFailed, DdrCacheEnableUnconfirmed,
-    DdrCacheEnableIgnored };
+    DdrCacheEnableIgnored, DdrCacheWriteFailed };
 /* scr: sda_vsn | sda_spec3 << 4 | sda_spec4 << 5 | cmds << 8.
    detail: extension count | performance support byte << 8 | first SFC << 16. */
 void ddr_trace_cache_status(enum DdrCacheStatus status, u32 scr, u32 detail);

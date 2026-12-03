@@ -407,6 +407,21 @@ static bool set_sdr104(sdmmc_storage_t *storage, u8 status[64])
 
 /* There is no SDR104 fallback: retrain 199.68 MHz with a full sweep. If
    the card's mode is unknown, switch it into DDR200 again from SDR12. */
+/* Last resort after fallback() fails: switch the card back to SDR104 and
+   keep serving I/O there. No background upgrades for the rest of the boot;
+   the next power cycle tries DDR200 again. */
+static bool serve_sdr104(sdmmc_storage_t *storage, u8 status[64])
+{
+    ddr_policy_t *policy = &storage->ddr;
+    policy->ready = set_sdr104(storage, status);
+    if (policy->ready) {
+        policy->upgrades = DdrMaxUpgrades;
+        storage->csd.busspeed = 104;
+    }
+    ddr_trace_ladder(policy->rate, policy->ready, policy->unstable, policy->upgrades);
+    return policy->ready;
+}
+
 static bool fallback(sdmmc_storage_t *storage, u8 status[64])
 {
     ddr_policy_t *policy = &storage->ddr;
@@ -537,6 +552,10 @@ bool sdmmc_ddr200_handoff(sdmmc_storage_t *storage)
         }
         if (!ok)
             ok = fallback(storage, status);
+        /* The card can't hold DDR200 after Horizon's open. Serve this
+           power cycle at SDR104 rather than failing every SD access. */
+        if (!ok)
+            ok = serve_sdr104(storage, status);
     } else if (standard) {
         /* Horizon has already completed its native SDR104 init. Reuse the
            standard timing while keeping our serialized emuMMC transport. */
@@ -629,7 +648,7 @@ static bool recover_io(sdmmc_storage_t *storage, u32 sector, bool degrade, const
             policy->history[rate == DdrRateReduced].eyes[0] : (ddr_eye_t){DdrTapCount, 0};
     }
     bool ok = (!degrade && train_link(storage, rate, DdrSweepRecovery, true, sector, failed_tap, failed)) ||
-        fallback(storage, status);
+        fallback(storage, status) || serve_sdr104(storage, status);
     if (ok)
         ddr_trace_read_recovery(host, true);
     policy->blocks = policy->busy_us = 0;
@@ -675,9 +694,10 @@ bool sdmmc_ddr200_before_io(sdmmc_storage_t *storage, u32 sector, bool writing)
     policy->retry_at = get_tmr_us() + ddr_retry_delay(policy->upgrades);
     ddr_trace_ladder(DdrRateFull, false, policy->unstable, policy->upgrades);
     if (was != DdrRateSdr104 || enter_from_sdr104(storage, status)) {
-        if (!train(storage, DdrRateFull, DdrSweepUpgrade, false, sector, -1))
-            fallback(storage, status);
-        else
+        if (!train(storage, DdrRateFull, DdrSweepUpgrade, false, sector, -1)) {
+            if (!fallback(storage, status))
+                serve_sdr104(storage, status);
+        } else
             storage->csd.busspeed = 200;
     } else {
         policy->ready = policy->rate == DdrRateSdr104 && set_sdr104(storage, status);

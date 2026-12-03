@@ -14,6 +14,9 @@
  * at a register block with cache support in byte 4 bit 0, Cache Enable at
  * offset 260 and Flush Cache at offset 261.
  *
+ * A card gets one chance per boot: once the cache can't be enabled, or an
+ * SD write fails while it is on, it stays off until the console restarts.
+ *
  * Every call except sd_cache_idle_due needs the SD I/O lock.
  */
 #include <stdatomic.h>
@@ -34,6 +37,7 @@ enum {
 
 static struct {
     bool probed, supported, enabled;
+    bool off; /* for the rest of this boot; power loss doesn't clear it */
     u32 detail; /* for the trace, see ddr_trace_cache_status */
     u8 fno, page;
     u16 offset;
@@ -113,10 +117,10 @@ static bool probe(sdmmc_storage_t *storage, u8 *buf)
     return false;
 }
 
-static bool write_bit(sdmmc_storage_t *storage, u8 *buf, u16 field)
+static bool write_bit(sdmmc_storage_t *storage, u8 *buf, u16 field, u8 value)
 {
     memset(buf, 0, 512);
-    buf[0] = 1;
+    buf[0] = value;
     return sd_storage_ext_reg(storage, true,
         ext_arg(cache.fno, cache.page, cache.offset + field, 1), buf);
 }
@@ -135,11 +139,9 @@ void sd_cache_prepare_write(sdmmc_storage_t *storage, bool can_flush)
 {
 #ifdef EMUMMC_NO_SD_CACHE
     /* Test build: never turn the card's write cache on. */
-    (void)storage;
-    (void)can_flush;
-    return;
+    cache.off = true;
 #endif
-    if (cache.enabled || (cache.probed && !cache.supported) || !storage->ddr.ready)
+    if (cache.off || cache.enabled || (cache.probed && !cache.supported) || !storage->ddr.ready)
         return;
     if (!can_flush) {
         report(storage, DdrCacheNoWatchdog, 0);
@@ -154,19 +156,22 @@ void sd_cache_prepare_write(sdmmc_storage_t *storage, bool can_flush)
     if (!cache.probed) {
         cache.supported = probe(storage, buf);
         cache.probed = true;
+        /* What the card offers doesn't change between power cycles. */
+        cache.off = !cache.supported;
     }
     if (cache.supported) {
         /* Once the enable command is sent the card may have the cache on,
            so only a readback of 0 counts as off. */
         bool on = true;
-        bool sent = write_bit(storage, buf, PerfCacheEnable);
+        bool sent = write_bit(storage, buf, PerfCacheEnable, 1);
         bool known = read_bit(storage, buf, PerfCacheEnable, &on);
         cache.enabled = on;
         if (sent && known && on) {
             report(storage, DdrCacheEnabled, cache.detail);
         } else {
-            /* Don't try again until the next power cycle. */
+            /* Don't try again during this boot. */
             cache.supported = false;
+            cache.off = true;
             report(storage, !sent ? DdrCacheEnableFailed : !known ? DdrCacheEnableUnconfirmed :
                 DdrCacheEnableIgnored, cache.detail);
         }
@@ -185,7 +190,7 @@ bool sd_cache_flush(sdmmc_storage_t *storage)
     /* The write ends when the card releases busy. The card clears the
        bit once its cache is on flash. */
     bool pending = true;
-    bool ok = buf && write_bit(storage, buf, PerfCacheFlush);
+    bool ok = buf && write_bit(storage, buf, PerfCacheFlush, 1);
     while (ok && pending && get_tmr_us() < host->deadline_us)
         ok = read_bit(storage, buf, PerfCacheFlush, &pending);
     host->deadline_us = old;
@@ -194,10 +199,34 @@ bool sd_cache_flush(sdmmc_storage_t *storage)
         ddr_trace_cache(DdrCacheFlushed, get_tmr_us() - start);
         return true;
     }
-    /* Keep the data marked dirty and try again after another idle period. */
+    /* Keep the data marked dirty and try again after another idle period,
+       but don't enable the cache again after the next power cycle. */
+    cache.off = true;
     atomic_store(&cache.flush_at, get_tmr_us() + CacheIdleUs);
     ddr_trace_cache(DdrCacheFlushFailed, 0);
     return false;
+}
+
+/* An SD write failed. If the cache may be on, flush what it holds, turn it
+   off on the card and keep it off for this boot. True when the write is
+   worth retrying without the cache. */
+bool sd_cache_write_failed(sdmmc_storage_t *storage)
+{
+    if (!cache.enabled) {
+        cache.off |= cache.probed;
+        return false;
+    }
+    cache.off = true;
+    sd_cache_flush(storage);
+    u8 *buf = sdmmc_ext_reg_buffer();
+    u64 old = begin_budget(storage->sdmmc);
+    bool on = true;
+    if (buf && write_bit(storage, buf, PerfCacheEnable, 0) &&
+            read_bit(storage, buf, PerfCacheEnable, &on) && !on)
+        cache.enabled = false;
+    storage->sdmmc->deadline_us = old;
+    report(storage, DdrCacheWriteFailed, cache.detail);
+    return true;
 }
 
 void sd_cache_wrote(void)
