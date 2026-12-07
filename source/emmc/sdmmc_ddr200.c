@@ -866,10 +866,6 @@ bool sdmmc_ddr200_handoff(sdmmc_storage_t *storage)
     if (!ok && standard && !want_ddr && policy->rate == DdrRateSdr104)
         ok = set_sdr104(storage, status);
 #ifdef EMUMMC_TRY_SDR104
-    /* If SDR104 can't be had after Horizon's open, DDR200 is the safety
-       net on cards that have it. */
-    if (!ok && policy->capable)
-        ok = fallback(storage, status) || serve_sdr104(storage, status);
     if (ok && policy->rate == DdrRateSdr104)
         ok = sdr_overclock(storage, status);
 #endif

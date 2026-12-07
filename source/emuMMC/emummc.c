@@ -115,17 +115,6 @@ static bool _ddr200_reassert(int mmc_id)
         return false;
     if (!boot_power_window_closed && get_tmr_us() >= boot_power_deadline)
         _ddr200_close_boot_power_window();
-    if (!sd_storage.ddr.capable) {
-#ifdef EMUMMC_TRY_SDR104
-        /* Once per Horizon open: overclock the SDR104 link it set up. */
-        if (sdr_overclock_pending && native_sd_opened && !wait_for_native &&
-            _ddr200_power_ready() && sdmmc_ddr200_profile_ready(&sd_storage)) {
-            sdr_overclock_pending = false;
-            sdmmc_sdr_overclock_after_open(&sd_storage);
-        }
-#endif
-        return sdmmc_ddr200_profile_ready(&sd_storage) && !wait_for_native;
-    }
     if (!_ddr200_power_ready()) {
         sdmmc_reset_private_dma();
         if (!sdmmc_get_sd_power_enabled())
@@ -141,6 +130,23 @@ static bool _ddr200_reassert(int mmc_id)
         wait_for_native = true;
         ddr_trace_stage(DdrWaitForNative, mmc_id);
         return false;
+    }
+    /* Cards without DDR200 (and every card in the SDR build) keep the link
+       Horizon or our init set up. This used to return before the power
+       check, so a card Horizon powered off during boot was never
+       re-initialized and boot hung. */
+    if (!sd_storage.ddr.capable) {
+        if (native_sd_opened)
+            sd_sdmmc.wake_pending = false;
+#ifdef EMUMMC_TRY_SDR104
+        /* Once per Horizon open: overclock the SDR104 link it set up. */
+        if (sdr_overclock_pending && native_sd_opened && !wait_for_native &&
+            _ddr200_power_ready() && sdmmc_ddr200_profile_ready(&sd_storage)) {
+            sdr_overclock_pending = false;
+            sdmmc_sdr_overclock_after_open(&sd_storage);
+        }
+#endif
+        return sdmmc_ddr200_profile_ready(&sd_storage) && !wait_for_native;
     }
     if (!native_sd_opened)
         return sdmmc_ddr200_profile_ready(&sd_storage) && !wait_for_native;
