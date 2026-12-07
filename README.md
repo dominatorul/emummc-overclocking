@@ -86,16 +86,16 @@ The builds and their clocks are at the top of
 
 ## Credits
 
-- **Dominatorul** develops and maintains this fork.
-- **CTCaer** wrote the original DDR200 implementation in
-  [Hekate](https://github.com/CTCaer/hekate/blob/8e1392df4569ac501a115867056b13c361429e9e/bdk/storage/sdmmc.c#L1388).
-- **Lightos** wrote the [first DDR200 port to Horizon OS](https://github.com/Lightos1/emuMMC_ddr200).
-- **HAZEL** helped with development and debugging.
-- **m4xw** wrote emuMMC. **SciresM** and **hexkyz** provided FS offsets and
-  research. **naehrwert** wrote the original Hekate SDMMC driver.
-  **jakibaki** wrote the KIP injection PoC. **switchbrew** and
-  **devkitPro** provided the toolchain.
-  **Souldbminer** for the first sdr200 implementation
+- **Dominatorul** — Development and maintenance of this fork.
+- **CTCaer** — Original DDR200 implementation in [Hekate](https://github.com/CTCaer/hekate/blob/8e1392df4569ac501a115867056b13c361429e9e/bdk/storage/sdmmc.c#L1388).
+- **Lightos** — [First DDR200 port to Horizon OS](https://github.com/Lightos1/emuMMC_ddr200).
+- **Souldbminer** — First SDR200 implementation.
+- **HAZEL** — Development and debugging assistance.
+- **m4xw** — Original emuMMC implementation.
+- **SciresM** and **hexkyz** — FS offsets and research.
+- **naehrwert** — Original Hekate SDMMC driver.
+- **jakibaki** — KIP injection proof of concept.
+- **switchbrew** and **devkitPro** — Toolchain and development resources.
   
 ## License
 
