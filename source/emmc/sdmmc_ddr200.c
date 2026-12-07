@@ -514,12 +514,14 @@ static bool restore_retained_ddr(sdmmc_storage_t *storage, enum DdrRate requeste
 #ifndef EMUMMC_SDR_KHZ
 #define EMUMMC_SDR_KHZ 285257
 #endif
+#ifdef EMUMMC_SDR_PROBE
 /* Every clock the divider can make above 199.68 MHz, fastest first, by
    card clock (SD names modes by MB/s: 285.3 MHz is SDR142): PLLC4_OUT0
    (998.4 MHz) / 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5 and PLLP (408 MHz) / 1,
    1.5, 2. Only the probe build walks them. */
 static const u32 sdr_ladder[] = {998400, 665600, 499200, 408000, 399360, 332800, 285257,
     272000, 249600, 221866, 204000};
+#endif
 enum { SdrProbeBlocks = 2, SdrProbeSpots = 8, SdrPasses = 2 };
 
 static u32 sdr_probe_sector(const sdmmc_storage_t *storage, unsigned spot)
