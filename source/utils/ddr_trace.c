@@ -51,8 +51,14 @@ void ddr_trace_sdr_override(u32 count, u32 car, bool restored)
        the ring holds hook reads, so only probe builds keep this. */
     if (!sdr_probe_recorded)
         return;
+    static u64 first_ms;
+    static u32 failures;
     u64 *ring = (u64 *)&history[RuntimeCount];
+    if (!first_ms)
+        first_ms = MAX(get_tmr_us() / 1000, 1u); /* timer uptime */
+    failures += !restored;
     ring[12] = ((u64)restored << 63) | ((u64)MIN(count, 0x7fffffffu) << 32) | car;
+    ring[13] = (first_ms << 32) | failures;
 }
 
 void ddr_trace_stream_request(u32 sector, u32 blocks, u8 flags, u64 wait_us)

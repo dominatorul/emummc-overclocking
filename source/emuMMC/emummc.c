@@ -733,6 +733,11 @@ static uint64_t controller_read(void *buf, uint64_t bufSize, int mmc_id, unsigne
                 mutex_unlock_handler(mmc_id);
                 return 0;
             }
+#ifdef EMUMMC_SDR_PROBE
+            /* Test build: snapshot the trace instead of letting FS's caller
+               abort without it. */
+            fatal_abort(Fatal_DdrRead);
+#endif
             mutex_unlock_handler(mmc_id);
             return FS_READ_WRITE_ERROR;
         }
@@ -758,6 +763,7 @@ static uint64_t controller_write(int mmc_id, unsigned int sector, unsigned int n
     bool nand = mmc_id == FS_SDMMC_EMMC;
     u64 started = get_tmr_us();
     bool ok = _sdmmc_prepare_io(mmc_id, accessor);
+    bool prepared = ok;
     u64 locked = get_tmr_us();
     if (ok) {
         ddr_trace_stage(DdrWrite, mmc_id);
@@ -776,6 +782,10 @@ static uint64_t controller_write(int mmc_id, unsigned int sector, unsigned int n
         if (!nand && ok && num_sectors <= DdrSmallWriteBlocks)
             ddr_trace_small_write(locked - started, get_tmr_us() - started);
     }
+#ifdef EMUMMC_SDR_PROBE
+    if (!ok && prepared && !nand)
+        fatal_abort(Fatal_DdrWrite);
+#endif
     mutex_unlock_handler(mmc_id);
     return ok ? 0 : FS_READ_WRITE_ERROR;
 }

@@ -232,6 +232,9 @@ def print_stream(data, gprs, version):
             found = f'{base * 2 / ((car & 0xFF) + 2) / 1000:.2f} MHz' if base else 'unknown source'
             print(f'  Horizon reprogrammed the SD clock {(override >> 32) & 0x7FFFFFFF} times; last found '
                   f'CAR {car:08X} ({found}); last fix {"restored the step" if override >> 63 else "FAILED"}')
+            detail = u64(data, ring + 13 * 8)
+            print(f'  first change at {(detail >> 32) / 1000:.1f} s timer uptime; '
+                  f'{detail & 0xFFFFFFFF} fixes failed')
         else:
             print('  Horizon never reprogrammed the SD clock after the handoff')
         return
