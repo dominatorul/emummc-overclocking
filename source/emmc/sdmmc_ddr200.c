@@ -506,6 +506,49 @@ static bool restore_retained_ddr(sdmmc_storage_t *storage, enum DdrRate requeste
     return ok || fallback(storage, status);
 }
 
+#ifdef EMUMMC_TRY_SDR104
+static bool try_sdr104(sdmmc_storage_t *storage, u8 status[64])
+{
+    enum { ProbeBlocks = 2 };
+    sdmmc_t *host = storage->sdmmc;
+    u8 backup[ProbeBlocks * 512];
+    if (!storage->has_sector_access || storage->sec_cnt < ProbeBlocks)
+        return false;
+    char *dma = borrow_dma(ProbeBlocks, backup);
+    if (!dma)
+        return false;
+
+    /* Check the card and the normal read path while Horizon's tap and
+       clock are still live. The second read must match byte for byte. */
+    u64 old = begin_budget(host, 500000);
+    u32 done = 0;
+    bool reference = sdmmc_sd_switch(storage, status, 0x00ffffff) &&
+        status[16] == UHS_SDR104_BUS_SPEED &&
+        sdmmc_storage_transfer(storage, &done, 0, ProbeBlocks, dma, 0) && done == ProbeBlocks;
+    bool ok = false;
+    if (reference) {
+        /* Horizon leaves the card at its own power limit (1.44 W was seen
+           on hardware). Select ours, as the DDR200 path does: at 1.44 W the
+           trial wrote at 4.8 MB/s on a card that writes 24 MB/s at 2.88 W. */
+        u8 data[sizeof(backup)];
+        memcpy(data, dma, sizeof(data));
+        remember_functions(storage, status);
+        sdmmc_sd_set_current_limit(storage, storage->ddr.power_support, status);
+        done = 0;
+        ok = sdmmc_setup_sdr104_trial_clock(host) &&
+            sdmmc_tuning_execute(host, SDHCI_TIMING_UHS_SDR104, MMC_SEND_TUNING_BLOCK) &&
+            sdmmc_storage_wait_ready(storage, get_tmr_us() + 50000) &&
+            sdmmc_storage_transfer(storage, &done, 0, ProbeBlocks, dma, 0) &&
+            done == ProbeBlocks && !memcmp(data, dma, sizeof(data));
+        if (!ok)
+            sdmmc_setup_clock(host, SDHCI_TIMING_UHS_SDR104);
+    }
+    restore_dma(dma, backup, sizeof(backup));
+    host->deadline_us = old;
+    return ok;
+}
+#endif
+
 bool sdmmc_ddr200_handoff(sdmmc_storage_t *storage)
 {
     ddr_policy_t *policy = &storage->ddr;
@@ -522,6 +565,11 @@ bool sdmmc_ddr200_handoff(sdmmc_storage_t *storage)
     u64 old = begin_budget(host, 1500000);
     sdmmc_card_clock_powersave(host, SDMMC_POWER_SAVE_DISABLE);
     enum DdrRate requested = policy->resume_rate;
+#ifdef EMUMMC_TRY_SDR104
+    if (policy->sdr104_trial_active && requested == DdrRateSdr104)
+        requested = DdrRateFull;
+    policy->sdr104_trial_active = false;
+#endif
     if (requested == DdrRateUnknown && policy->unstable)
         requested = policy->rate;
     if (requested == DdrRateUnknown)
@@ -537,10 +585,17 @@ bool sdmmc_ddr200_handoff(sdmmc_storage_t *storage)
     ddr_trace_reassert();
 
     bool want_ddr = policy->capable && requested >= DdrRateReduced;
-    if (want_ddr)
-        sdmmc_ddr200_restore_host_cfg(host);
-    bool standard = probe_native_sdr104(storage, status);
     bool ok = false;
+#ifdef EMUMMC_TRY_SDR104
+    if (want_ddr && !policy->sdr104_trial_rejected) {
+        ok = try_sdr104(storage, status);
+        policy->sdr104_trial_active = ok;
+        policy->sdr104_trial_rejected = !ok;
+    }
+#endif
+    if (!ok && want_ddr)
+        sdmmc_ddr200_restore_host_cfg(host);
+    bool standard = !ok && probe_native_sdr104(storage, status);
     if (standard && want_ddr) {
         remember_functions(storage, status);
         sdmmc_sd_set_current_limit(storage, policy->power_support, status);
@@ -563,7 +618,7 @@ bool sdmmc_ddr200_handoff(sdmmc_storage_t *storage)
              sdmmc_tuning_execute(host, SDHCI_TIMING_UHS_SDR104, MMC_SEND_TUNING_BLOCK) &&
              sdmmc_storage_wait_ready(storage, get_tmr_us() + 100000);
         storage->csd.busspeed = 104;
-    } else if (want_ddr) {
+    } else if (!ok && want_ddr) {
         ok = restore_retained_ddr(storage, requested, status);
     }
     if (!ok && standard && !want_ddr && policy->rate == DdrRateSdr104)
@@ -576,6 +631,7 @@ bool sdmmc_ddr200_handoff(sdmmc_storage_t *storage)
     if (ok) {
         storage->csd.busspeed = policy->rate >= DdrRateReduced ? 200 : 104;
         policy->resume_rate = DdrRateUnknown;
+        ddr_trace_stage(DdrReady, host->divisor);
     }
     ddr_trace_ladder(policy->rate, ok, policy->unstable, policy->upgrades);
     return ok;
@@ -587,6 +643,21 @@ bool sdmmc_ddr200_prepare_suspend(sdmmc_storage_t *storage)
     if (!policy->ready)
         return false;
     policy->resume_rate = policy->rate;
+#if defined(EMUMMC_TRY_SDR104) && defined(EMUMMC_SDR104_204MHZ)
+    if (policy->sdr104_trial_active) {
+        sdmmc_t *host = storage->sdmmc;
+        u64 old = begin_budget(host, 350000);
+        bool powersave = host->powersave_enabled;
+        sdmmc_card_clock_powersave(host, SDMMC_POWER_SAVE_DISABLE);
+        bool ok = sdmmc_setup_clock(host, SDHCI_TIMING_UHS_SDR104) &&
+            sdmmc_tuning_execute(host, SDHCI_TIMING_UHS_SDR104, MMC_SEND_TUNING_BLOCK) &&
+            sdmmc_storage_wait_ready(storage, get_tmr_us() + 50000);
+        sdmmc_card_clock_powersave(host, powersave);
+        host->deadline_us = old;
+        policy->ready = ok;
+        return ok;
+    }
+#endif
     if (policy->rate == DdrRateSdr104)
         return true;
     if (policy->rate < DdrRateReduced)
@@ -627,7 +698,11 @@ static bool recover_io(sdmmc_storage_t *storage, u32 sector, bool degrade, const
     ddr_policy_t *policy = &storage->ddr;
     sdmmc_t *host = storage->sdmmc;
     enum DdrRate rate = policy->rate;
-    if (!policy->ready || rate < DdrRateReduced)
+    bool trial = false;
+#ifdef EMUMMC_TRY_SDR104
+    trial = policy->sdr104_trial_active;
+#endif
+    if ((!policy->ready || rate < DdrRateReduced) && !trial)
         return false;
     u8 backup[512], status[64];
     char *dma = borrow_dma(1, backup);
@@ -638,7 +713,14 @@ static bool recover_io(sdmmc_storage_t *storage, u32 sector, bool degrade, const
     u64 old = begin_budget(host, 1500000);
     sdmmc_card_clock_powersave(host, SDMMC_POWER_SAVE_DISABLE);
     ddr_trace_read_recovery(host, false);
-    if (degrade) {
+#ifdef EMUMMC_TRY_SDR104
+    if (trial) {
+        policy->sdr104_trial_active = false;
+        policy->sdr104_trial_rejected = true;
+        sdmmc_ddr200_restore_host_cfg(host);
+    }
+#endif
+    if (!trial && degrade) {
         policy->tune_failure = failed ? DdrDropRetryLimit : DdrDropDiagnostic;
         policy->tune_probes = 0;
         if (failed)
@@ -647,7 +729,7 @@ static bool recover_io(sdmmc_storage_t *storage, u32 sector, bool degrade, const
         policy->tune_eye = policy->history[rate == DdrRateReduced].count ?
             policy->history[rate == DdrRateReduced].eyes[0] : (ddr_eye_t){DdrTapCount, 0};
     }
-    bool ok = (!degrade && train_link(storage, rate, DdrSweepRecovery, true, sector, failed_tap, failed)) ||
+    bool ok = (!trial && !degrade && train_link(storage, rate, DdrSweepRecovery, true, sector, failed_tap, failed)) ||
         fallback(storage, status) || serve_sdr104(storage, status);
     if (ok)
         ddr_trace_read_recovery(host, true);

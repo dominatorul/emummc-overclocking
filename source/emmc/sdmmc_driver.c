@@ -400,6 +400,17 @@ int sdmmc_setup_ddr200_clock(sdmmc_t *sdmmc, bool reduced)
 		reduced ? SDMMC_DDR200_RECOVERY_SRC_KHZ : 0);
 }
 
+#ifdef EMUMMC_TRY_SDR104
+int sdmmc_setup_sdr104_trial_clock(sdmmc_t *sdmmc)
+{
+#ifdef EMUMMC_SDR104_204MHZ
+	return _sdmmc_setup_clock(sdmmc, SDHCI_TIMING_UHS_SDR104, 204000);
+#else
+	return sdmmc_setup_clock(sdmmc, SDHCI_TIMING_UHS_SDR104);
+#endif
+}
+#endif
+
 static void _sdmmc_card_clock_enable(sdmmc_t *sdmmc)
 {
 	// Recalibrate conditionally.
@@ -885,18 +896,18 @@ int sdmmc_tuning_execute(sdmmc_t *sdmmc, u32 type, u32 cmd)
 	sdmmc->regs->ventunctl0 = (sdmmc->regs->ventunctl0 & 0xFFFF1FFF) | flag; // Tries.
 	sdmmc->regs->ventunctl0 = (sdmmc->regs->ventunctl0 & 0xFFFFE03F) | (1 << 6); // 1x Multiplier.
 	sdmmc->regs->ventunctl0 |= TEGRA_MMC_VNDR_TUN_CTRL0_TAP_VAL_UPDATED_BY_HW;
-	sdmmc->regs->hostctl2   |= SDHCI_CTRL_EXEC_TUNING;
+	sdmmc->regs->hostctl2 = (sdmmc->regs->hostctl2 & ~SDHCI_CTRL_TUNED_CLK) | SDHCI_CTRL_EXEC_TUNING;
 
 	for (u32 i = 0; i < max; i++)
 	{
+		if (sdmmc->deadline_us && get_tmr_us() >= sdmmc->deadline_us)
+			break;
 		_sdmmc_tuning_execute_once(sdmmc, cmd, SDMMC_HW_TAP_TUNING);
 		if (!(sdmmc->regs->hostctl2 & SDHCI_CTRL_EXEC_TUNING))
-			break;
+			return (sdmmc->regs->hostctl2 & SDHCI_CTRL_TUNED_CLK) != 0;
 	}
 
-	if (sdmmc->regs->hostctl2 & SDHCI_CTRL_TUNED_CLK)
-		return 1;
-
+	sdmmc->regs->hostctl2 &= ~(SDHCI_CTRL_EXEC_TUNING | SDHCI_CTRL_TUNED_CLK);
 	return 0;
 }
 

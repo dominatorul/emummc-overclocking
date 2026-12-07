@@ -12,3 +12,8 @@ for test in lifecycle stream cache; do
         "tests/test_ddr200_$test.c" -Wl,--gc-sections -o "$out/$test"
     ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "$out/$test"
 done
+
+"${CC:-clang}" -std=gnu2x -O1 -g -ffunction-sections -fdata-sections \
+    -fsanitize=address,undefined -DINNER_HEAP_SIZE=0x8000 -DEMUMMC_TRY_SDR104 \
+    tests/test_sdr104_trial.c -Wl,--gc-sections -o "$out/sdr104_trial"
+ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "$out/sdr104_trial"

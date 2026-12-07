@@ -42,6 +42,9 @@ typedef struct {
     u64 last_write;
     u64 retry_at;
     bool narrow_pair, narrow_recalibrated;
+#ifdef EMUMMC_TRY_SDR104
+    bool sdr104_trial_active, sdr104_trial_rejected;
+#endif
     u8 tune_failure, tune_probes;
     ddr_eye_t tune_eye;
 } ddr_policy_t;
@@ -174,6 +177,10 @@ static inline bool ddr_should_upgrade(const ddr_policy_t *policy, u64 now)
 {
 #ifdef EMUMMC_FORCE_SDR104
     return false;
+#endif
+#ifdef EMUMMC_TRY_SDR104
+    if (policy->sdr104_trial_active)
+        return false;
 #endif
     return policy->capable && policy->ready && policy->rate != DdrRateFull &&
         policy->upgrades < DdrMaxUpgrades && now >= policy->retry_at &&

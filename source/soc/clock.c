@@ -308,6 +308,12 @@ static int _clock_sdmmc_config_clock_host(u32 *pclock, u32 id, u32 val)
 		*pclock = 199680;
 		divisor = 0;  // 1 div.
 		break;
+#if defined(EMUMMC_TRY_SDR104) && defined(EMUMMC_SDR104_204MHZ)
+	case 204000:
+		*pclock = 204000;
+		divisor = 2;  // PLLP at 408 MHz / 2.
+		break;
+#endif
 	case 400000:
 		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
 		*pclock = 399360;

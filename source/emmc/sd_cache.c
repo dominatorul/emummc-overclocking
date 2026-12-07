@@ -137,6 +137,10 @@ static bool read_bit(sdmmc_storage_t *storage, u8 *buf, u16 field, bool *set)
 /* can_flush: something will flush idle data (the watchdog thread runs). */
 void sd_cache_prepare_write(sdmmc_storage_t *storage, bool can_flush)
 {
+#ifdef EMUMMC_TRY_SDR104
+    if (storage->ddr.sdr104_trial_active)
+        return;
+#endif
 #ifdef EMUMMC_NO_SD_CACHE
     /* Test build: never turn the card's write cache on. */
     cache.off = true;
