@@ -21,7 +21,7 @@ static struct {
     u32 max_khz;
     bool tuning_fails_above, wrong_mode, dead_at_native;
 } card_model;
-static unsigned reads, power_sets, natives, tried[8], ntried;
+static unsigned reads, power_sets, natives, tried[16], ntried;
 
 u64 get_tmr_us(void) { return 100000; }
 void armDCacheFlush(void *address, size_t size) { assert(address == window && size == sizeof(window)); }
@@ -67,7 +67,12 @@ int sdmmc_storage_transfer(sdmmc_storage_t *storage, u32 *done, u32 sector,
 
 int sdmmc_setup_sdr104_trial_clock(sdmmc_t *target, u32 khz)
 {
-    assert(target == &host && host.divisor == NativeClock && khz <= EMUMMC_SDR_MAX_KHZ);
+    assert(target == &host && host.divisor == NativeClock);
+#ifndef EMUMMC_SDR_PROBE
+    assert(khz <= EMUMMC_SDR_MAX_KHZ);
+#endif
+    if (ntried == sizeof(tried) / sizeof(tried[0]))
+        ntried = 0; /* the probe tries every step */
     tried[ntried++] = khz;
     host.divisor = khz;
     return 1;
@@ -93,6 +98,18 @@ int sdmmc_setup_clock(sdmmc_t *target, u32 type)
     host.divisor = NativeClock;
     return 1;
 }
+
+#ifdef EMUMMC_SDR_PROBE
+static t210_sdmmc_t fake_regs;
+static struct { u32 khz, measured; u8 result, tap; } rows[16];
+static unsigned nrows;
+u32 clock_sdmmc1_measure_khz(void) { return host.divisor; }
+void ddr_trace_sdr_probe(unsigned step, u32 khz, u32 measured_khz, u8 result, u8 tap)
+{
+    assert(step == nrows);
+    rows[nrows++] = (typeof(rows[0])){khz, measured_khz, result, tap};
+}
+#endif
 
 static void run(const char *name, u32 max_khz, bool tuning_fails, bool wrong_mode, bool dead,
     u32 remembered, bool expect_ok, u32 expect_khz, unsigned expect_tries)
@@ -138,6 +155,34 @@ static unsigned above(u32 khz)
 int main(void)
 {
     printf("cap %u kHz\n", EMUMMC_SDR_MAX_KHZ);
+#ifdef EMUMMC_SDR_PROBE
+    /* First call probes every step with reads only, then runs at the cap. */
+    host.regs = &fake_regs;
+    card_model = (typeof(card_model)){.max_khz = 408000};
+    card.ddr.sdr_khz = 0;
+    host.divisor = NativeClock;
+    host.deadline_us = 160000;
+    memset(window, 0x77, sizeof(window));
+    reads = power_sets = natives = ntried = 0;
+    u8 probe_status[64];
+    assert(try_sdr104(&card, probe_status) == SdrAccepted);
+    assert(nrows == sizeof(sdr_ladder) / sizeof(sdr_ladder[0]));
+    for (unsigned i = 0; i < nrows; ++i) {
+        printf("  probe %6u kHz measured %6u -> result %u\n", rows[i].khz, rows[i].measured, rows[i].result);
+        assert(rows[i].khz == sdr_ladder[i] && rows[i].measured == sdr_ladder[i]);
+        assert(rows[i].result == (sdr_ladder[i] > 408000 ? ProbeMismatch : ProbePassed));
+    }
+    assert(host.divisor == 285257 && card.ddr.sdr_khz == 285257);
+    for (unsigned j = 0; j < sizeof(window); ++j)
+        assert(window[j] == 0x77);
+    /* Later calls (wake) don't probe again. */
+    nrows = 0;
+    reads = 0;
+    host.divisor = NativeClock;
+    assert(try_sdr104(&card, probe_status) == SdrAccepted && nrows == 0);
+    puts("SDR probe records every step, measured clock and result, then runs at the cap");
+    return 0;
+#endif
     puts("SDR104 overclock ladder:");
 #if EMUMMC_SDR_MAX_KHZ >= 408000
     run("card good to 408 MHz", 408000, false, false, false, 0, true, 408000, 1);

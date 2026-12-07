@@ -6,6 +6,9 @@
 #include "../nx/cache.h"
 #include "../utils/ddr_trace.h"
 #include "../utils/util.h"
+#ifdef EMUMMC_SDR_PROBE
+#include "../soc/clock.h"
+#endif
 
 enum { DdrVerifyBytes = DdrVerifyBlocks * 512 };
 static u8 verify_backup[DdrVerifyBytes];
@@ -510,11 +513,12 @@ static bool restore_retained_ddr(sdmmc_storage_t *storage, enum DdrRate requeste
 #ifndef EMUMMC_SDR_MAX_KHZ
 #define EMUMMC_SDR_MAX_KHZ 285257
 #endif
-/* Overclocked SDR104 steps, fastest first. Each needs a CAR source the
-   divider can make: PLLP / 1, PLLC4_OUT0 / 2.5 and / 3 and / 3.5,
-   PLLP / 1.5, PLLC4_OUT0 / 4 and / 4.5, PLLP / 2. 225 MHz is not one of
-   them, and nothing lies above 408 MHz. */
-static const u32 sdr_ladder[] = {408000, 399360, 332800, 285257, 272000, 249600, 221866, 204000};
+/* Overclocked SDR104 steps, fastest first, by card clock (SD names modes
+   by MB/s: 285.3 MHz is SDR142). Each needs a CAR source the divider can
+   make: PLLC4_OUT0 (998.4 MHz) / 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5 and
+   PLLP (408 MHz) / 1, 1.5, 2. */
+static const u32 sdr_ladder[] = {998400, 665600, 499200, 408000, 399360, 332800, 285257,
+    272000, 249600, 221866, 204000};
 enum { SdrProbeBlocks = 2, SdrProbeSpots = 8, SdrPasses = 2 };
 
 static u32 sdr_probe_sector(const sdmmc_storage_t *storage, unsigned spot)
@@ -533,22 +537,24 @@ static u64 sdr_hash(const u8 *data, size_t size)
     return hash;
 }
 
+enum SdrSpots { SpotsMatch, SpotsReadFailed, SpotsMismatch };
+
 /* With reference set, records each spot's hash; otherwise every spot must
    match what was recorded. */
-static bool sdr_read_spots(sdmmc_storage_t *storage, char *dma, u64 sums[SdrProbeSpots], bool reference)
+static enum SdrSpots sdr_read_spots(sdmmc_storage_t *storage, char *dma, u64 sums[SdrProbeSpots], bool reference)
 {
     for (unsigned i = 0; i < SdrProbeSpots; ++i) {
         u32 done = 0;
         if (!sdmmc_storage_transfer(storage, &done, sdr_probe_sector(storage, i), SdrProbeBlocks, dma, 0) ||
             done != SdrProbeBlocks)
-            return false;
+            return SpotsReadFailed;
         u64 sum = sdr_hash((const u8 *)dma, SdrProbeBlocks * 512);
         if (reference)
             sums[i] = sum;
         else if (sum != sums[i])
-            return false;
+            return SpotsMismatch;
     }
-    return true;
+    return SpotsMatch;
 }
 
 static bool sdr_back_to_native(sdmmc_storage_t *storage)
@@ -560,6 +566,52 @@ static bool sdr_back_to_native(sdmmc_storage_t *storage)
 }
 
 enum SdrResult { SdrNative, SdrAccepted, SdrLost };
+
+#ifdef EMUMMC_SDR_PROBE
+enum { ProbeNoClock = 1, ProbeNoTuning, ProbeNoStatus, ProbeReadFailed, ProbeMismatch,
+    ProbeMismatch2, ProbePassed, ProbeLost = 0x80 };
+
+/* Probe build: once per boot, try every step, ignoring the cap, with
+   reads only, and record how far each got and the clock the PTO counter
+   measured. Writes never run at an unverified clock: the normal ladder
+   picks the running clock afterwards. Returns false if the card was lost. */
+static bool sdr_probe_all(sdmmc_storage_t *storage, char *dma, u64 sums[SdrProbeSpots])
+{
+    sdmmc_t *host = storage->sdmmc;
+    for (unsigned i = 0; i < sizeof(sdr_ladder) / sizeof(sdr_ladder[0]); ++i) {
+        u32 khz = sdr_ladder[i], measured = 0;
+        u8 result = ProbeNoClock, tap = 0;
+        host->deadline_us = 0;
+        begin_budget(host, 300000);
+        if (sdmmc_setup_sdr104_trial_clock(host, khz)) {
+            measured = clock_sdmmc1_measure_khz();
+            result = ProbeNoTuning;
+            if (sdmmc_tuning_execute(host, SDHCI_TIMING_UHS_SDR104, MMC_SEND_TUNING_BLOCK)) {
+                tap = tap_readback(host);
+                result = ProbeNoStatus;
+                if (sdmmc_storage_wait_ready(storage, get_tmr_us() + 50000)) {
+                    result = ProbePassed;
+                    for (unsigned pass = 0; pass < SdrPasses; ++pass) {
+                        enum SdrSpots spots = sdr_read_spots(storage, dma, sums, false);
+                        if (spots != SpotsMatch) {
+                            result = spots == SpotsReadFailed ? ProbeReadFailed :
+                                pass ? ProbeMismatch2 : ProbeMismatch;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        host->deadline_us = 0;
+        begin_budget(host, 300000);
+        bool back = sdr_back_to_native(storage);
+        ddr_trace_sdr_probe(i, khz, measured, result | (back ? 0 : ProbeLost), tap);
+        if (!back)
+            return false;
+    }
+    return true;
+}
+#endif
 
 /* Runs with a verified SDR104 link at the stock 199.68 MHz (Horizon's or
    ours). Walks down the ladder from the cap (EMUMMC_SDR_MAX_KHZ, or the
@@ -586,12 +638,22 @@ static enum SdrResult try_sdr104(sdmmc_storage_t *storage, u8 status[64])
     u64 sums[SdrProbeSpots];
     enum SdrResult result = SdrNative;
     bool reference = sdmmc_sd_switch(storage, status, 0x00ffffff) &&
-        status[16] == UHS_SDR104_BUS_SPEED && sdr_read_spots(storage, dma, sums, true);
+        status[16] == UHS_SDR104_BUS_SPEED && sdr_read_spots(storage, dma, sums, true) == SpotsMatch;
     if (reference) {
         /* Horizon picks its own power limit; select ours as the DDR200
            path does. */
         remember_functions(storage, status);
         sdmmc_sd_set_current_limit(storage, policy->power_support, status);
+#ifdef EMUMMC_SDR_PROBE
+        static bool probed;
+        if (!probed) {
+            probed = true;
+            if (!sdr_probe_all(storage, dma, sums))
+                result = SdrLost;
+        }
+        if (result == SdrLost)
+            goto done;
+#endif
         u32 top = policy->sdr_khz ? policy->sdr_khz : EMUMMC_SDR_MAX_KHZ;
         for (unsigned i = 0; i < sizeof(sdr_ladder) / sizeof(sdr_ladder[0]); ++i) {
             u32 khz = sdr_ladder[i];
@@ -603,7 +665,7 @@ static enum SdrResult try_sdr104(sdmmc_storage_t *storage, u8 status[64])
                 sdmmc_tuning_execute(host, SDHCI_TIMING_UHS_SDR104, MMC_SEND_TUNING_BLOCK) &&
                 sdmmc_storage_wait_ready(storage, get_tmr_us() + 50000);
             for (unsigned pass = 0; ok && pass < SdrPasses; ++pass)
-                ok = sdr_read_spots(storage, dma, sums, false);
+                ok = sdr_read_spots(storage, dma, sums, false) == SpotsMatch;
             if (ok) {
                 policy->sdr_khz = khz;
                 result = SdrAccepted;
@@ -617,6 +679,9 @@ static enum SdrResult try_sdr104(sdmmc_storage_t *storage, u8 status[64])
             }
         }
     }
+#ifdef EMUMMC_SDR_PROBE
+done:
+#endif
     restore_dma(dma, backup, sizeof(backup));
     host->deadline_us = old;
     return result;

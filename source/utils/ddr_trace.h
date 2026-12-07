@@ -84,6 +84,8 @@ void ddr_trace_policy_sweep(const sdmmc_t *host, ddr_eye_t eye, unsigned tap, u8
 void ddr_trace_ladder(enum DdrRate rate, bool ready, bool unstable, unsigned upgrades);
 void ddr_trace_verify(unsigned tap, unsigned second, bool passed);
 void ddr_trace_hygiene(bool stopped, bool ready, bool reset);
+/* SDR probe build: one row per ladder step, in the hook-read ring. */
+void ddr_trace_sdr_probe(unsigned step, u32 khz, u32 measured_khz, u8 result, u8 tap);
 void ddr_trace_functions(u16 drive, u16 power, u8 selected_drive, u8 selected_power);
 void ddr_trace_wait_native(void);
 void ddr_trace_power(enum DdrPowerEvent event, bool ok);

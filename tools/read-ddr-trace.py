@@ -211,6 +211,21 @@ def print_stream(data, gprs, version):
     print(f'  misses {misses} ({miss_blocks / 2048:.2f} MiB read directly), '
           f'fill data never served {unused / 2048:.2f} MiB, prefetch skipped (both halves full) {full}')
 
+    ring = HISTORY + RUNTIME_SLOTS * 16
+    if u64(data, ring) == 0x53445250524f4245:
+        results = ('not run', 'clock not set', 'tuning failed', 'no CMD13 reply', 'read failed',
+                   'read mismatch', 'read mismatch (2nd pass)', 'PASSED')
+        print('SDR probe (reads only), per step: requested clock, PTO-measured module clock = card clock')
+        for i in range(1, 12):  # one row per ladder step
+            value = u64(data, ring + i * 8)
+            if not value:
+                break
+            khz, measured, result, tap = (value >> 48) * 100, (value >> 16) & 0xFFFFFF, (value >> 8) & 0xFF, value & 0xFF
+            lost = ', card lost after it' if result & 0x80 else ''
+            name = results[result & 0x7F] if (result & 0x7F) < len(results) else f'result {result}'
+            print(f'  {khz / 1000:7.1f} MHz (SDR{khz // 2000}): measured {measured / 1000:7.2f} MHz, '
+                  f'{name}' + (f', tap {tap}' if (result & 0x7F) >= 3 else '') + lost)
+        return
     count = gprs[3] >> 48
     capacity = (17 if version >= 35 else STREAM_SLOTS) * 2
     print(f'Last SD hook reads ({min(count, capacity)} of {count})')

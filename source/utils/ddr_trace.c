@@ -26,8 +26,29 @@ typedef struct {
 static sweep_event_t history[HistoryCount];
 /* The last 44 SD reads the hook saw. */
 static _Atomic u32 stream_requests;
+static bool sdr_probe_recorded;
+#define SDR_PROBE_MAGIC 0x53445250524f4245ull /* "SDRPROBE" */
+
+void ddr_trace_sdr_probe(unsigned step, u32 khz, u32 measured_khz, u8 result, u8 tap)
+{
+    if (step + 1 >= StreamCount * 2)
+        return;
+    u64 *ring = (u64 *)&history[RuntimeCount];
+    _Static_assert(sizeof(sweep_event_t) == 16, "ring layout");
+    if (!sdr_probe_recorded) {
+        sdr_probe_recorded = true;
+        for (unsigned i = 0; i < StreamCount * 2; ++i)
+            ring[i] = 0;
+        ring[0] = SDR_PROBE_MAGIC;
+    }
+    ring[1 + step] = ((u64)(khz / 100) << 48) | ((u64)MIN(measured_khz, 0xffffffu) << 16) |
+        ((u64)result << 8) | tap;
+}
+
 void ddr_trace_stream_request(u32 sector, u32 blocks, u8 flags, u64 wait_us)
 {
+    if (sdr_probe_recorded)
+        return;
     /* Keep the ring for data reads; small side reads would flush it. */
     if (flags & DdrStreamSide)
         return;

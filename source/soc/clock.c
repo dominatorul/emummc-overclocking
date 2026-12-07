@@ -333,6 +333,27 @@ static int _clock_sdmmc_config_clock_host(u32 *pclock, u32 id, u32 val)
 		*pclock = 272000;
 		divisor = 1;  // PLLP / 1.5.
 		break;
+	case 998400:
+		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
+		*pclock = 998400;
+		divisor = 0;  // PLLC4_OUT0 / 1.
+		if (!_clock_enable_pllc4())
+			return 0;
+		break;
+	case 665600:
+		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
+		*pclock = 665600;
+		divisor = 1;  // PLLC4_OUT0 / 1.5.
+		if (!_clock_enable_pllc4())
+			return 0;
+		break;
+	case 499200:
+		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
+		*pclock = 499200;
+		divisor = 2;  // PLLC4_OUT0 / 2.
+		if (!_clock_enable_pllc4())
+			return 0;
+		break;
 	case 408000:
 		*pclock = 408000;
 		divisor = 0;  // PLLP / 1.
@@ -522,3 +543,36 @@ void clock_sdmmc_disable(u32 id)
 	_clock_sdmmc_clear_enable(id);
 	_clock_sdmmc_is_reset(id);
 }
+
+#ifdef EMUMMC_TRY_SDR104
+/* Measure SDMMC1's module clock with the CAR's PTO counter against the
+   32.768 kHz reference (hekate's clock_get_dev_freq). With the SDHCI
+   divider at 1 in SDR mode, this is the card clock. 0 on timeout. */
+u32 clock_sdmmc1_measure_khz(void)
+{
+	enum { PtoCntl = 0x60, PtoStatus = 0x64, SrcSdmmc1 = 0x20, Window = 16, Osc = 32768 };
+	const u32 val = (SrcSdmmc1 << 14) | (1u << 23) /* DIV1 */ | (1u << 13) /* enable */ | (Window - 1);
+	CLOCK(PtoCntl) = val;
+	(void)CLOCK(PtoCntl);
+	usleep(2);
+	CLOCK(PtoCntl) = val | (1u << 10); /* reset */
+	(void)CLOCK(PtoCntl);
+	usleep(2);
+	CLOCK(PtoCntl) = val;
+	(void)CLOCK(PtoCntl);
+	usleep(2);
+	CLOCK(PtoCntl) = val | (1u << 9); /* count */
+	(void)CLOCK(PtoCntl);
+	usleep(1000000 * Window / Osc + 14);
+	u64 deadline = get_tmr_us() + 5000;
+	while ((CLOCK(PtoStatus) & (1u << 31)) && get_tmr_us() < deadline)
+		;
+	u32 status = CLOCK(PtoStatus);
+	CLOCK(PtoCntl) = 0;
+	(void)CLOCK(PtoCntl);
+	if (status & (1u << 31))
+		return 0;
+	return (u32)((u64)(status & 0xFFFFFF) * Osc / Window / 1000);
+}
+#endif
+
