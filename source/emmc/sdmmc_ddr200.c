@@ -511,9 +511,10 @@ static bool restore_retained_ddr(sdmmc_storage_t *storage, enum DdrRate requeste
 #define EMUMMC_SDR_MAX_KHZ 285257
 #endif
 /* Overclocked SDR104 steps, fastest first. Each needs a CAR source the
-   divider can make: PLLC4_OUT0 / 3.5, PLLP / 1.5, PLLC4_OUT0 / 4 and / 4.5,
-   PLLP / 2. 225 MHz is not one of them. */
-static const u32 sdr_ladder[] = {285257, 272000, 249600, 221866, 204000};
+   divider can make: PLLP / 1, PLLC4_OUT0 / 2.5 and / 3 and / 3.5,
+   PLLP / 1.5, PLLC4_OUT0 / 4 and / 4.5, PLLP / 2. 225 MHz is not one of
+   them, and nothing lies above 408 MHz. */
+static const u32 sdr_ladder[] = {408000, 399360, 332800, 285257, 272000, 249600, 221866, 204000};
 enum { SdrProbeBlocks = 2, SdrProbeSpots = 8, SdrPasses = 2 };
 
 static u32 sdr_probe_sector(const sdmmc_storage_t *storage, unsigned spot)
@@ -577,7 +578,11 @@ static enum SdrResult try_sdr104(sdmmc_storage_t *storage, u8 status[64])
     if (!dma)
         return SdrNative;
 
-    u64 old = begin_budget(host, 900000);
+    /* Each step gets its own budget, so steps that fail slowly at the top
+       can't starve the ones below or the way back. */
+    u64 old = host->deadline_us;
+    host->deadline_us = 0;
+    begin_budget(host, 300000);
     u64 sums[SdrProbeSpots];
     enum SdrResult result = SdrNative;
     bool reference = sdmmc_sd_switch(storage, status, 0x00ffffff) &&
@@ -592,6 +597,8 @@ static enum SdrResult try_sdr104(sdmmc_storage_t *storage, u8 status[64])
             u32 khz = sdr_ladder[i];
             if (khz > top)
                 continue;
+            host->deadline_us = 0;
+            begin_budget(host, 300000);
             bool ok = sdmmc_setup_sdr104_trial_clock(host, khz) &&
                 sdmmc_tuning_execute(host, SDHCI_TIMING_UHS_SDR104, MMC_SEND_TUNING_BLOCK) &&
                 sdmmc_storage_wait_ready(storage, get_tmr_us() + 50000);
@@ -602,6 +609,8 @@ static enum SdrResult try_sdr104(sdmmc_storage_t *storage, u8 status[64])
                 result = SdrAccepted;
                 break;
             }
+            host->deadline_us = 0;
+            begin_budget(host, 300000);
             if (!sdr_back_to_native(storage)) {
                 result = SdrLost;
                 break;
@@ -626,7 +635,15 @@ static bool sdr_overclock(sdmmc_storage_t *storage, u8 status[64])
     policy->sdr104_trial_active = result == SdrAccepted;
     policy->sdr104_trial_rejected = result != SdrAccepted;
     ddr_trace_stage(DdrReady, storage->sdmmc->divisor);
-    return result != SdrLost || set_sdr104(storage, status);
+    if (result != SdrLost)
+        return true;
+    sdmmc_t *host = storage->sdmmc;
+    u64 old = host->deadline_us;
+    host->deadline_us = 0;
+    begin_budget(host, 300000);
+    bool ok = set_sdr104(storage, status);
+    host->deadline_us = old;
+    return ok;
 }
 
 static u32 sdr_step_below(u32 khz)

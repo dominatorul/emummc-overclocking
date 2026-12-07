@@ -76,6 +76,7 @@ int sdmmc_setup_sdr104_trial_clock(sdmmc_t *target, u32 khz)
 int sdmmc_tuning_execute(sdmmc_t *target, u32 type, u32 command)
 {
     assert(target == &host && type == SDHCI_TIMING_UHS_SDR104 && command == MMC_SEND_TUNING_BLOCK);
+    assert(host.deadline_us == 400000); /* each step has its own 300 ms */
     return !(card_model.tuning_fails_above && host.divisor > card_model.max_khz);
 }
 
@@ -124,14 +125,29 @@ static void run(const char *name, u32 max_khz, bool tuning_fails, bool wrong_mod
         assert(window[j] == 0x77);
 }
 
+/* Ladder steps this build tries above khz: the offset for cases that
+   start at the top. */
+static unsigned above(u32 khz)
+{
+    unsigned n = 0;
+    for (unsigned i = 0; i < sizeof(sdr_ladder) / sizeof(sdr_ladder[0]); ++i)
+        n += sdr_ladder[i] <= EMUMMC_SDR_MAX_KHZ && sdr_ladder[i] > khz;
+    return n;
+}
+
 int main(void)
 {
+    printf("cap %u kHz\n", EMUMMC_SDR_MAX_KHZ);
     puts("SDR104 overclock ladder:");
-    run("card good to 285.3 MHz", 400000, false, false, false, 0, true, 285257, 1);
-    run("card good to 249.6 MHz", 249600, false, false, false, 0, true, 249600, 3);
-    run("reads corrupt above 221.9 MHz", 221866, false, false, false, 0, true, 221866, 4);
-    run("tuning fails above 204 MHz", 204000, true, false, false, 0, true, 204000, 5);
-    run("nothing above Horizon's clock", NativeClock, false, false, false, 0, false, 0, 5);
+#if EMUMMC_SDR_MAX_KHZ >= 408000
+    run("card good to 408 MHz", 408000, false, false, false, 0, true, 408000, 1);
+    run("card good to 332.8 MHz", 332800, false, false, false, 0, true, 332800, above(332800) + 1);
+#endif
+    run("card good to 285.3 MHz", 285257, false, false, false, 0, true, 285257, above(285257) + 1);
+    run("card good to 249.6 MHz", 249600, false, false, false, 0, true, 249600, above(249600) + 1);
+    run("reads corrupt above 221.9 MHz", 221866, false, false, false, 0, true, 221866, above(221866) + 1);
+    run("tuning fails above 204 MHz", 204000, true, false, false, 0, true, 204000, above(204000) + 1);
+    run("nothing above Horizon's clock", NativeClock, false, false, false, 0, false, 0, above(NativeClock));
     run("card not in SDR104", 400000, false, true, false, 0, false, 0, 0);
     run("card stops answering after a fail", 204000, false, false, true, 0, false, 0, 1);
     run("wake starts at the accepted step", 400000, false, false, false, 221866, true, 221866, 1);
@@ -142,6 +158,7 @@ int main(void)
     card.ddr.sdr104_trial_active = true;
     card.ddr.sdr104_trial_rejected = false;
     host.divisor = 249600;
+    host.deadline_us = 400000; /* recover_io's budget, as far as this model can tell */
     reads = power_sets = natives = ntried = 0;
     u8 status[64];
     assert(sdr_recover(&card, status));
@@ -151,6 +168,7 @@ int main(void)
 
     card.ddr.sdr_khz = 204000;
     host.divisor = 204000;
+    host.deadline_us = 400000;
     ntried = natives = 0;
     assert(sdr_recover(&card, status));
     assert(!card.ddr.sdr104_trial_active && card.ddr.sdr104_trial_rejected);

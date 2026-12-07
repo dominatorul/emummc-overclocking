@@ -333,6 +333,24 @@ static int _clock_sdmmc_config_clock_host(u32 *pclock, u32 id, u32 val)
 		*pclock = 272000;
 		divisor = 1;  // PLLP / 1.5.
 		break;
+	case 408000:
+		*pclock = 408000;
+		divisor = 0;  // PLLP / 1.
+		break;
+	case 399360:
+		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
+		*pclock = 399360;
+		divisor = 3;  // PLLC4_OUT0 / 2.5, DDR200's source run as SDR.
+		if (!_clock_enable_pllc4())
+			return 0;
+		break;
+	case 332800:
+		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
+		*pclock = 332800;
+		divisor = 4;  // PLLC4_OUT0 / 3.
+		if (!_clock_enable_pllc4())
+			return 0;
+		break;
 	case 285257:
 		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
 		*pclock = 285257;
