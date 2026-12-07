@@ -20,11 +20,13 @@ Every result is on the **[SDBench results page](https://dominatorul.github.io/sd
 |---|---|---|
 | **DDR200** | Cards that support DDR200 ([check here](https://wiki.switchroot.org/wiki/sd-card-guide)) | 199.68 MHz |
 | DDR166 | DDR200 cards that give errors on DDR200 | 166.4 MHz |
-| **SDR142** | Every other card, SanDisk included | up to 285.26 MHz |
-| SDR166 / SDR204 / SDR250 | Trying more speed on an SDR card | up to 332.8 / 408 / 499.2 MHz |
+| **SDR204** | Every other card, SanDisk included | up to 408 MHz |
+| SDR142 | SDR cards or consoles that don't like SDR204 | up to 285.26 MHz |
+| SDR166 / SDR250 | Trying a different ceiling | up to 332.8 / 499.2 MHz |
 
-Start with **DDR200** or **SDR142**. The higher SDR builds don't help on
-every card; test them to see.
+Start with **DDR200** or **SDR204**. SDR204 picks the fastest clock up to
+408 MHz that your card and console handle; the first boot may hang once
+while it finds it (see below).
 
 Every build falls back on its own when a clock doesn't work: DDR to a
 lower DDR clock, SDR down through the lower clocks to stock speed. If an
