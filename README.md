@@ -47,8 +47,6 @@ card folders.
 
 | Build | Mode | Card clock | Starts in | If it fails |
 |---|---|---|---|---|
-| DDR250 | DDR | 249.6 MHz | DDR | DDR166, then stock SDR104 |
-| DDR204 | DDR | 204 MHz | DDR | DDR166, then stock SDR104 |
 | **DDR200** | DDR | 199.68 MHz | DDR | DDR166, then stock SDR104 |
 | DDR166 | DDR | 166.4 MHz | DDR | DDR142, then stock SDR104 |
 | DDR142 | DDR | 142.6 MHz | DDR | DDR125, then stock SDR104 |
@@ -99,8 +97,9 @@ is empty or already holds a record. Without it, the SDR builds stop at
 4. Boot, start SDBench through title override (hold **R** while starting a
    game) and run the full test. Use the console for a few minutes, then
    sleep and wake it.
-5. If everything works, try the next build up (DDR204, DDR250; or SDR166,
-   SDR200, SDR204, SDR250) and compare the SDBench logs. SDR builds above
+5. If everything works on an SDR build, try the next one up (SDR166,
+   SDR200, SDR204, SDR250) and compare the SDBench logs. DDR200 is the
+   highest DDR build. SDR builds above
    SDR142 may hang the first boot on some consoles; force it off (hold
    **POWER** for 12 seconds) and boot again, as described above.
 6. If a build doesn't boot, or SDBench reports errors, go back to the
