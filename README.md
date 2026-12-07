@@ -45,20 +45,18 @@ Each release has one zip per build, named `<version>-<build>.zip`. A zip
 holds `bootloader/sys/emummc.kipm` and `switch/sdbench.nro` in their SD
 card folders.
 
-| Build | Mode | Card clock | Starts in | If it fails |
-|---|---|---|---|---|
-| **DDR200** | DDR | 199.68 MHz | DDR | DDR166, then stock SDR104 |
-| DDR166 | DDR | 166.4 MHz | DDR | DDR142, then stock SDR104 |
-| DDR142 | DDR | 142.6 MHz | DDR | DDR125, then stock SDR104 |
-| SDR250 | SDR | up to 499.2 MHz | stock SDR104 | each lower SDR step, then stock |
-| SDR204 | SDR | up to 408 MHz | stock SDR104 | each lower SDR step, then stock |
-| SDR200 | SDR | up to 399.36 MHz | stock SDR104 | each lower SDR step, then stock |
-| SDR166 | SDR | up to 332.8 MHz | stock SDR104 | each lower SDR step, then stock |
-| **SDR142** | SDR | up to 285.26 MHz | stock SDR104 | each lower SDR step, then stock |
-| SDR136 | SDR | up to 272 MHz | stock SDR104 | each lower SDR step, then stock |
-| SDR125 | SDR | up to 249.6 MHz | stock SDR104 | each lower SDR step, then stock |
-| SDR111 | SDR | up to 221.87 MHz | stock SDR104 | each lower SDR step, then stock |
-| SDR102 | SDR | up to 204 MHz | stock SDR104 | stock SDR104 |
+| Build | Mode | Card clock | If it fails |
+|---|---|---|---|
+| **DDR200** | DDR | 199.68 MHz | DDR at 166.4 MHz, then stock SDR104 |
+| **SDR142** | SDR104, overclocked | up to 285.26 MHz | each lower SDR step, then stock SDR104 |
+| SDR166 | SDR104, overclocked | up to 332.8 MHz | each lower SDR step, then stock SDR104 |
+| SDR204 | SDR104, overclocked | up to 408 MHz | each lower SDR step, then stock SDR104 |
+| SDR250 | SDR104, overclocked | up to 499.2 MHz | each lower SDR step, then stock SDR104 |
+
+Lower clocks aren't separate builds: every SDR build falls back through
+them on its own, and DDR200 drops to 166.4 MHz after link errors.
+Other clocks can be built with
+[tools/build-variants.py](tools/build-variants.py).
 
 DDR200 and SDR142 are the builds tested the most. How far a card goes
 above them depends on the card and the console: one Samsung EVO Select
@@ -98,7 +96,7 @@ is empty or already holds a record. Without it, the SDR builds stop at
    game) and run the full test. Use the console for a few minutes, then
    sleep and wake it.
 5. If everything works on an SDR build, try the next one up (SDR166,
-   SDR200, SDR204, SDR250) and compare the SDBench logs. DDR200 is the
+   SDR204, SDR250) and compare the SDBench logs. DDR200 is the
    highest DDR build. SDR builds above
    SDR142 may hang the first boot on some consoles; force it off (hold
    **POWER** for 12 seconds) and boot again, as described above.

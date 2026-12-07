@@ -34,19 +34,16 @@ import zipfile
 from pathlib import Path
 
 # name: (extra compiler flags, what it runs, as the release notes put it)
+# Only the steps worth a build: lower SDR clocks are every SDR build's own
+# fallback, and DDR200 recovers at 166.4 MHz. Any entry of the clock table
+# works here, e.g. 'SDR136': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=272000', ...)
+# or 'DDR166': ('-DEMUMMC_DDR200_SRC_KHZ=332800', ...).
 VARIANTS = {
     'DDR200': ('', 'DDR, card at 199.68 MHz (same mode as v1.0.2)'),
-    'DDR166': ('-DEMUMMC_DDR200_SRC_KHZ=332800', 'DDR, card at 166.4 MHz'),
-    'DDR142': ('-DEMUMMC_DDR200_SRC_KHZ=285257', 'DDR, card at 142.6 MHz'),
     'SDR250': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=499200', 'SDR, card up to 499.2 MHz'),
     'SDR204': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=408000', 'SDR, card up to 408 MHz'),
-    'SDR200': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=399360', 'SDR, card up to 399.36 MHz'),
     'SDR166': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=332800', 'SDR, card up to 332.8 MHz'),
     'SDR142': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=285257', 'SDR, card up to 285.26 MHz'),
-    'SDR136': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=272000', 'SDR, card up to 272 MHz'),
-    'SDR125': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=249600', 'SDR, card up to 249.6 MHz'),
-    'SDR111': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=221866', 'SDR, card up to 221.87 MHz'),
-    'SDR102': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=204000', 'SDR, card up to 204 MHz'),
 }
 
 
