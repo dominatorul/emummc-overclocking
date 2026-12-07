@@ -401,13 +401,9 @@ int sdmmc_setup_ddr200_clock(sdmmc_t *sdmmc, bool reduced)
 }
 
 #ifdef EMUMMC_TRY_SDR104
-int sdmmc_setup_sdr104_trial_clock(sdmmc_t *sdmmc)
+int sdmmc_setup_sdr104_trial_clock(sdmmc_t *sdmmc, u32 khz)
 {
-#ifdef EMUMMC_SDR104_204MHZ
-	return _sdmmc_setup_clock(sdmmc, SDHCI_TIMING_UHS_SDR104, 204000);
-#else
-	return sdmmc_setup_clock(sdmmc, SDHCI_TIMING_UHS_SDR104);
-#endif
+	return _sdmmc_setup_clock(sdmmc, SDHCI_TIMING_UHS_SDR104, khz);
 }
 #endif
 

@@ -308,10 +308,37 @@ static int _clock_sdmmc_config_clock_host(u32 *pclock, u32 id, u32 val)
 		*pclock = 199680;
 		divisor = 0;  // 1 div.
 		break;
-#if defined(EMUMMC_TRY_SDR104) && defined(EMUMMC_SDR104_204MHZ)
+#ifdef EMUMMC_TRY_SDR104
+	/* Overclocked SDR104 steps. The divider is 7.1 fixed point: (n + 2) / 2.
+	   PLLP_OUT0 is 408 MHz, PLLC4_OUT0 998.4 MHz. */
 	case 204000:
 		*pclock = 204000;
-		divisor = 2;  // PLLP at 408 MHz / 2.
+		divisor = 2;  // PLLP / 2.
+		break;
+	case 221866:
+		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
+		*pclock = 221866;
+		divisor = 7;  // PLLC4_OUT0 / 4.5.
+		if (!_clock_enable_pllc4())
+			return 0;
+		break;
+	case 249600:
+		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
+		*pclock = 249600;
+		divisor = 6;  // PLLC4_OUT0 / 4.
+		if (!_clock_enable_pllc4())
+			return 0;
+		break;
+	case 272000:
+		*pclock = 272000;
+		divisor = 1;  // PLLP / 1.5.
+		break;
+	case 285257:
+		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
+		*pclock = 285257;
+		divisor = 5;  // PLLC4_OUT0 / 3.5.
+		if (!_clock_enable_pllc4())
+			return 0;
 		break;
 #endif
 	case 400000:

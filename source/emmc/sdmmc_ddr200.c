@@ -507,41 +507,99 @@ static bool restore_retained_ddr(sdmmc_storage_t *storage, enum DdrRate requeste
 }
 
 #ifdef EMUMMC_TRY_SDR104
+#ifndef EMUMMC_SDR_MAX_KHZ
+#define EMUMMC_SDR_MAX_KHZ 249600
+#endif
+/* Overclocked SDR104 steps, fastest first. Each needs a CAR source the
+   divider can make: PLLC4_OUT0 / 3.5, PLLP / 1.5, PLLC4_OUT0 / 4 and / 4.5,
+   PLLP / 2. 225 MHz is not one of them. */
+static const u32 sdr_ladder[] = {285257, 272000, 249600, 221866, 204000};
+enum { SdrProbeBlocks = 2, SdrProbeSpots = 8, SdrPasses = 2 };
+
+static u32 sdr_probe_sector(const sdmmc_storage_t *storage, unsigned spot)
+{
+    /* Spread over the card, 1 MiB aligned, so the check isn't one sector
+       that happens to survive a bad sampling point. */
+    u64 span = storage->sec_cnt - SdrProbeBlocks;
+    return (u32)((span * spot / SdrProbeSpots) & ~(u64)2047);
+}
+
+static u64 sdr_hash(const u8 *data, size_t size)
+{
+    u64 hash = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < size; ++i)
+        hash = (hash ^ data[i]) * 0x100000001b3ull;
+    return hash;
+}
+
+/* With reference set, records each spot's hash; otherwise every spot must
+   match what was recorded. */
+static bool sdr_read_spots(sdmmc_storage_t *storage, char *dma, u64 sums[SdrProbeSpots], bool reference)
+{
+    for (unsigned i = 0; i < SdrProbeSpots; ++i) {
+        u32 done = 0;
+        if (!sdmmc_storage_transfer(storage, &done, sdr_probe_sector(storage, i), SdrProbeBlocks, dma, 0) ||
+            done != SdrProbeBlocks)
+            return false;
+        u64 sum = sdr_hash((const u8 *)dma, SdrProbeBlocks * 512);
+        if (reference)
+            sums[i] = sum;
+        else if (sum != sums[i])
+            return false;
+    }
+    return true;
+}
+
+static bool sdr_back_to_native(sdmmc_storage_t *storage)
+{
+    sdmmc_t *host = storage->sdmmc;
+    return sdmmc_setup_clock(host, SDHCI_TIMING_UHS_SDR104) &&
+        sdmmc_tuning_execute(host, SDHCI_TIMING_UHS_SDR104, MMC_SEND_TUNING_BLOCK) &&
+        sdmmc_storage_wait_ready(storage, get_tmr_us() + 50000);
+}
+
+/* Runs after Horizon's native open, with Horizon's SDR104 link live. Walks
+   down the ladder from the last accepted step (or EMUMMC_SDR_MAX_KHZ): a
+   step must tune and then read every probe spot back identically twice.
+   A failed step returns to Horizon's clock and tuning before the next one;
+   if the card stops answering there, the ladder ends and the caller
+   restores DDR200 from scratch. */
 static bool try_sdr104(sdmmc_storage_t *storage, u8 status[64])
 {
-    enum { ProbeBlocks = 2 };
     sdmmc_t *host = storage->sdmmc;
-    u8 backup[ProbeBlocks * 512];
-    if (!storage->has_sector_access || storage->sec_cnt < ProbeBlocks)
+    ddr_policy_t *policy = &storage->ddr;
+    u8 backup[SdrProbeBlocks * 512];
+    if (!storage->has_sector_access || storage->sec_cnt < 4096)
         return false;
-    char *dma = borrow_dma(ProbeBlocks, backup);
+    char *dma = borrow_dma(SdrProbeBlocks, backup);
     if (!dma)
         return false;
 
-    /* Check the card and the normal read path while Horizon's tap and
-       clock are still live. The second read must match byte for byte. */
-    u64 old = begin_budget(host, 500000);
-    u32 done = 0;
-    bool reference = sdmmc_sd_switch(storage, status, 0x00ffffff) &&
-        status[16] == UHS_SDR104_BUS_SPEED &&
-        sdmmc_storage_transfer(storage, &done, 0, ProbeBlocks, dma, 0) && done == ProbeBlocks;
+    u64 old = begin_budget(host, 900000);
+    u64 sums[SdrProbeSpots];
     bool ok = false;
+    bool reference = sdmmc_sd_switch(storage, status, 0x00ffffff) &&
+        status[16] == UHS_SDR104_BUS_SPEED && sdr_read_spots(storage, dma, sums, true);
     if (reference) {
-        /* Horizon leaves the card at its own power limit (1.44 W was seen
-           on hardware). Select ours, as the DDR200 path does: at 1.44 W the
-           trial wrote at 4.8 MB/s on a card that writes 24 MB/s at 2.88 W. */
-        u8 data[sizeof(backup)];
-        memcpy(data, dma, sizeof(data));
+        /* Horizon picks its own power limit; select ours as the DDR200
+           path does. */
         remember_functions(storage, status);
-        sdmmc_sd_set_current_limit(storage, storage->ddr.power_support, status);
-        done = 0;
-        ok = sdmmc_setup_sdr104_trial_clock(host) &&
-            sdmmc_tuning_execute(host, SDHCI_TIMING_UHS_SDR104, MMC_SEND_TUNING_BLOCK) &&
-            sdmmc_storage_wait_ready(storage, get_tmr_us() + 50000) &&
-            sdmmc_storage_transfer(storage, &done, 0, ProbeBlocks, dma, 0) &&
-            done == ProbeBlocks && !memcmp(data, dma, sizeof(data));
-        if (!ok)
-            sdmmc_setup_clock(host, SDHCI_TIMING_UHS_SDR104);
+        sdmmc_sd_set_current_limit(storage, policy->power_support, status);
+        u32 top = policy->sdr_khz ? policy->sdr_khz : EMUMMC_SDR_MAX_KHZ;
+        for (unsigned i = 0; i < sizeof(sdr_ladder) / sizeof(sdr_ladder[0]) && !ok; ++i) {
+            u32 khz = sdr_ladder[i];
+            if (khz > top)
+                continue;
+            ok = sdmmc_setup_sdr104_trial_clock(host, khz) &&
+                sdmmc_tuning_execute(host, SDHCI_TIMING_UHS_SDR104, MMC_SEND_TUNING_BLOCK) &&
+                sdmmc_storage_wait_ready(storage, get_tmr_us() + 50000);
+            for (unsigned pass = 0; ok && pass < SdrPasses; ++pass)
+                ok = sdr_read_spots(storage, dma, sums, false);
+            if (ok)
+                policy->sdr_khz = khz;
+            else if (!sdr_back_to_native(storage))
+                break;
+        }
     }
     restore_dma(dma, backup, sizeof(backup));
     host->deadline_us = old;
@@ -643,7 +701,8 @@ bool sdmmc_ddr200_prepare_suspend(sdmmc_storage_t *storage)
     if (!policy->ready)
         return false;
     policy->resume_rate = policy->rate;
-#if defined(EMUMMC_TRY_SDR104) && defined(EMUMMC_SDR104_204MHZ)
+#ifdef EMUMMC_TRY_SDR104
+    /* Sleep with Horizon's clock and tuning: wake starts from its state. */
     if (policy->sdr104_trial_active) {
         sdmmc_t *host = storage->sdmmc;
         u64 old = begin_budget(host, 350000);
