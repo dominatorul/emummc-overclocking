@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-#include <stddef.h>
 #include <string.h>
 #include "sdmmc.h"
 #include "mmc.h"
@@ -511,13 +510,14 @@ static bool restore_retained_ddr(sdmmc_storage_t *storage, enum DdrRate requeste
 }
 
 #ifdef EMUMMC_SDR_OC
-#ifndef EMUMMC_SDR_MAX_KHZ
-#define EMUMMC_SDR_MAX_KHZ 285257
+/* The one clock an SDR build runs the card at. */
+#ifndef EMUMMC_SDR_KHZ
+#define EMUMMC_SDR_KHZ 285257
 #endif
-/* Overclocked SDR104 steps, fastest first, by card clock (SD names modes
-   by MB/s: 285.3 MHz is SDR142). Each needs a CAR source the divider can
-   make: PLLC4_OUT0 (998.4 MHz) / 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5 and
-   PLLP (408 MHz) / 1, 1.5, 2. */
+/* Every clock the divider can make above 199.68 MHz, fastest first, by
+   card clock (SD names modes by MB/s: 285.3 MHz is SDR142): PLLC4_OUT0
+   (998.4 MHz) / 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5 and PLLP (408 MHz) / 1,
+   1.5, 2. Only the probe build walks them. */
 static const u32 sdr_ladder[] = {998400, 665600, 499200, 408000, 399360, 332800, 285257,
     272000, 249600, 221866, 204000};
 enum { SdrProbeBlocks = 2, SdrProbeSpots = 8, SdrPasses = 2 };
@@ -614,211 +614,11 @@ static bool sdr_probe_all(sdmmc_storage_t *storage, char *dma, u64 sums[SdrProbe
 }
 #endif
 
-static u32 sdr_step_below(u32 khz);
-
-/* Boot record: some consoles pass every check at a step and still hang
-   the boot later (an OLED on HOS 21.2.0 at 332.8 MHz: Horizon's own SD
-   use fails, ams.mitm aborts with 2002-2002). Nothing the driver sees
-   catches that, so the step in use is written down before Horizon runs
-   on it and confirmed once the console has run on it for
-   SdrConfirmUs. A boot that never confirmed its step was a hang or a
-   forced power-off: the next boot stays below that step for good.
-
-   The record lives in the last sector before the first partition (hekate
-   leaves the first 16 MiB unpartitioned). It is used only if that sector
-   is at least 2048 sectors in, outside every MBR and GPT partition, and
-   is all zeros or already ours; otherwise the record is off and the
-   ladder stays at or below SdrSafeKhz. */
-enum { SdrConfirmUs = 120000000, SdrSafeKhz = 285257, SdrRecordVersion = 1 };
-#define SDR_RECORD_MAGIC 0x434F524453554D45ull /* "EMUSDROC" */
-typedef struct {
-    u64 magic;
-    u32 version, card;  /* card: hash of the CID */
-    u32 ceiling;        /* steps above this hung a boot; 0: none */
-    u32 trying;         /* step this boot runs on, not confirmed yet */
-    u32 confirmed;      /* last step a boot confirmed */
-    u32 boots;          /* boots that wrote the record */
-    u64 check;
-} sdr_record_t;
-
-static struct {
-    enum { RecordUnread, RecordOff, RecordOn, RecordBypassed /* host tests */ } state;
-    u32 sector;
-    sdr_record_t rec;
-    bool pending;       /* trying written this boot, not confirmed */
-    u64 since;
-} sdr_boot;
-
-static u64 sdr_hash(const u8 *data, size_t size);
-
-static u64 sdr_record_check(const sdr_record_t *rec)
-{
-    return sdr_hash((const u8 *)rec, offsetof(sdr_record_t, check));
-}
-
-static u32 sdr_card_id(const sdmmc_storage_t *storage)
-{
-    return (u32)sdr_hash(storage->raw_cid, sizeof(storage->raw_cid)) | 1u;
-}
-
-static bool sdr_read1(sdmmc_storage_t *storage, char *dma, u32 sector)
-{
-    u32 done = 0;
-    return sdmmc_storage_transfer(storage, &done, sector, 1, dma, 0) && done == 1;
-}
-
-static u32 rd32(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
-static u64 rd64(const u8 *p) { return rd32(p) | (u64)rd32(p + 4) << 32; }
-
-/* Lowest first sector of any partition, or 0 if the table can't be read. */
-static u64 sdr_first_partition(sdmmc_storage_t *storage, char *dma)
-{
-    const u8 *b = (const u8 *)dma;
-    if (!sdr_read1(storage, dma, 0) || b[510] != 0x55 || b[511] != 0xAA)
-        return 0;
-    u64 first = ~0ull;
-    bool gpt = false;
-    for (unsigned i = 0; i < 4; ++i) {
-        const u8 *e = b + 446 + i * 16;
-        u32 start = rd32(e + 8);
-        if (!e[4])
-            continue;
-        if (e[4] == 0xEE)
-            gpt = true;
-        else if (start && start < first)
-            first = start;
-    }
-    if (gpt) {
-        if (!sdr_read1(storage, dma, 1) || rd64(b) != 0x5452415020494645ull) /* "EFI PART" */
-            return 0;
-        u64 entries = rd64(b + 0x48);
-        u32 count = rd32(b + 0x50), size = rd32(b + 0x54);
-        if (size != 128 || count > 128 || entries < 2 || entries > 64)
-            return 0;
-        for (u32 n = 0; n < count; ++n) {
-            if (n % 4 == 0 && !sdr_read1(storage, dma, (u32)entries + n / 4))
-                return 0;
-            const u8 *e = b + (n % 4) * 128;
-            if (!rd64(e) && !rd64(e + 8))
-                continue;
-            u64 start = rd64(e + 0x20);
-            if (start && start < first)
-                first = start;
-        }
-    }
-    return first == ~0ull ? 0 : first;
-}
-
-static bool sdr_record_write(sdmmc_storage_t *storage, char *dma)
-{
-    sdr_boot.rec.check = sdr_record_check(&sdr_boot.rec);
-    memset(dma, 0, SdrProbeBlocks * 512);
-    memcpy(dma, &sdr_boot.rec, sizeof(sdr_boot.rec));
-    armDCacheFlush(dma, SdrProbeBlocks * 512);
-    u32 done = 0;
-    return sdmmc_storage_transfer(storage, &done, sdr_boot.sector, 1, dma, 1) && done == 1;
-}
-
-/* At the stock clock, once per boot: find and read the record, and turn
-   a step left unconfirmed into a ceiling. */
-static void sdr_record_load(sdmmc_storage_t *storage, char *dma)
-{
-    if (sdr_boot.state != RecordUnread)
-        return;
-    sdr_boot.state = RecordOff;
-    u64 first = sdr_first_partition(storage, dma);
-    if (first < 2049 || first > 0xFFFFFFFFull || !sdr_read1(storage, dma, (u32)first - 1))
-        return;
-    sdr_record_t rec;
-    memcpy(&rec, dma, sizeof(rec));
-    bool blank = true;
-    for (unsigned i = 0; i < 512; ++i)
-        blank &= !dma[i];
-    bool ours = rec.magic == SDR_RECORD_MAGIC && rec.version == SdrRecordVersion &&
-        rec.check == sdr_record_check(&rec);
-    if (!blank && !ours)
-        return;
-    u32 card = sdr_card_id(storage);
-    if (!ours || rec.card != card)
-        rec = (sdr_record_t){.magic = SDR_RECORD_MAGIC, .version = SdrRecordVersion, .card = card};
-    sdr_boot.sector = (u32)first - 1;
-    sdr_boot.state = RecordOn;
-    if (rec.trying) {
-        u32 below = sdr_step_below(rec.trying);
-        rec.ceiling = below ? below : 1; /* 1: even the lowest step hung */
-        if (rec.confirmed > rec.ceiling)
-            rec.confirmed = 0;
-        rec.trying = 0;
-        sdr_boot.rec = rec;
-        /* Written now too, in case no step is accepted this boot. */
-        sdr_record_write(storage, dma);
-    }
-    sdr_boot.rec = rec;
-}
-
-
-/* The highest step this boot may use. */
-static u32 sdr_record_top(u32 top)
-{
-    if (sdr_boot.state == RecordOff)
-        return MIN(top, (u32)SdrSafeKhz);
-    if (sdr_boot.state != RecordOn)
-        return top;
-    if (sdr_boot.rec.ceiling)
-        return MIN(top, sdr_boot.rec.ceiling);
-    return top;
-}
-
-/* A step was just accepted: write it down before Horizon runs on it. A
-   lower step accepted after one failed this boot also lowers the
-   ceiling. Returns false if the write failed (the step is then not
-   trusted). */
-static bool sdr_record_trying(sdmmc_storage_t *storage, char *dma, u32 khz)
-{
-    if (sdr_boot.state != RecordOn)
-        return true;
-    sdr_record_t *rec = &sdr_boot.rec;
-    if (sdr_boot.pending && rec->trying == khz)
-        return true;
-    if (sdr_boot.pending && khz < rec->trying)
-        rec->ceiling = khz;
-    if (!sdr_boot.pending)
-        ++rec->boots;
-    rec->trying = khz;
-    sdr_boot.pending = true;
-    sdr_boot.since = get_tmr_us();
-    return sdr_record_write(storage, dma);
-}
-
-/* From the I/O path while overclocked: after SdrConfirmUs on the step,
-   record it as confirmed. Runs before one of Horizon's writes, borrowing
-   its DMA window. */
-static void sdr_record_confirm(sdmmc_storage_t *storage, bool writing)
-{
-    if (sdr_boot.state != RecordOn || !sdr_boot.pending || !writing ||
-        get_tmr_us() - sdr_boot.since < SdrConfirmUs)
-        return;
-    u8 backup[SdrProbeBlocks * 512];
-    char *dma = borrow_dma(SdrProbeBlocks, backup);
-    if (!dma)
-        return;
-    sdr_record_t *rec = &sdr_boot.rec;
-    u32 trying = rec->trying;
-    rec->confirmed = storage->ddr.sdr_khz;
-    rec->trying = 0;
-    if (sdr_record_write(storage, dma))
-        sdr_boot.pending = false;
-    else
-        rec->trying = trying;
-    restore_dma(dma, backup, sizeof(backup));
-}
-
 /* Runs with a verified SDR104 link at the stock 199.68 MHz (Horizon's or
-   ours). Walks down the ladder from the cap (EMUMMC_SDR_MAX_KHZ, or the
-   last accepted step): a step must tune, answer CMD13 and read every
-   probe spot back identically twice. A failed step returns to 199.68 MHz
-   and retunes before the next one. SdrLost: the card stopped answering
-   even there, and the link must be rebuilt. */
+   ours). Raises it to EMUMMC_SDR_KHZ: the clock must tune, answer CMD13
+   and read every probe spot back identically twice. If it doesn't, the
+   link goes back to 199.68 MHz. SdrLost: the card stopped answering even
+   there, and the link must be rebuilt. */
 static enum SdrResult try_sdr104(sdmmc_storage_t *storage, u8 status[64])
 {
     sdmmc_t *host = storage->sdmmc;
@@ -830,8 +630,7 @@ static enum SdrResult try_sdr104(sdmmc_storage_t *storage, u8 status[64])
     if (!dma)
         return SdrNative;
 
-    /* Each step gets its own budget, so steps that fail slowly at the top
-       can't starve the ones below or the way back. */
+    /* The clock and the way back each get their own budget. */
     u64 old = host->deadline_us;
     host->deadline_us = 0;
     begin_budget(host, 300000);
@@ -854,32 +653,23 @@ static enum SdrResult try_sdr104(sdmmc_storage_t *storage, u8 status[64])
         if (result == SdrLost)
             goto done;
 #endif
-        sdr_record_load(storage, dma);
-        u32 top = sdr_record_top(policy->sdr_khz ? policy->sdr_khz : EMUMMC_SDR_MAX_KHZ);
-        for (unsigned i = 0; i < sizeof(sdr_ladder) / sizeof(sdr_ladder[0]); ++i) {
-            u32 khz = sdr_ladder[i];
-            if (khz > top)
-                continue;
+        u32 khz = EMUMMC_SDR_KHZ;
+        host->deadline_us = 0;
+        begin_budget(host, 300000);
+        bool ok = sdmmc_setup_sdr104_trial_clock(host, khz) &&
+            sdmmc_tuning_execute(host, SDHCI_TIMING_UHS_SDR104, MMC_SEND_TUNING_BLOCK) &&
+            sdmmc_storage_wait_ready(storage, get_tmr_us() + 50000);
+        for (unsigned pass = 0; ok && pass < SdrPasses; ++pass)
+            ok = sdr_read_spots(storage, dma, sums, false) == SpotsMatch;
+        if (ok) {
+            policy->sdr_khz = khz;
+            policy->sdr_car = clock_sdmmc1_source_reg();
+            result = SdrAccepted;
+        } else {
             host->deadline_us = 0;
             begin_budget(host, 300000);
-            bool ok = sdmmc_setup_sdr104_trial_clock(host, khz) &&
-                sdmmc_tuning_execute(host, SDHCI_TIMING_UHS_SDR104, MMC_SEND_TUNING_BLOCK) &&
-                sdmmc_storage_wait_ready(storage, get_tmr_us() + 50000);
-            for (unsigned pass = 0; ok && pass < SdrPasses; ++pass)
-                ok = sdr_read_spots(storage, dma, sums, false) == SpotsMatch;
-            ok = ok && sdr_record_trying(storage, dma, khz);
-            if (ok) {
-                policy->sdr_khz = khz;
-                policy->sdr_car = clock_sdmmc1_source_reg();
-                result = SdrAccepted;
-                break;
-            }
-            host->deadline_us = 0;
-            begin_budget(host, 300000);
-            if (!sdr_back_to_native(storage)) {
+            if (!sdr_back_to_native(storage))
                 result = SdrLost;
-                break;
-            }
         }
     }
 #ifdef EMUMMC_SDR_PROBE
@@ -890,9 +680,9 @@ done:
     return result;
 }
 
-/* The last rung of every ladder: with the card on stock SDR104, try the
-   overclocked steps. Never fails a working link: a lost card is switched
-   back to SDR104 from scratch. Returns whether the link is usable. */
+/* With the card on stock SDR104, raise it to the build's clock. Never
+   fails a working link: a lost card is switched back to SDR104 from
+   scratch. Returns whether the link is usable. */
 static bool sdr_overclock(sdmmc_storage_t *storage, u8 status[64])
 {
     ddr_policy_t *policy = &storage->ddr;
@@ -914,47 +704,29 @@ static bool sdr_overclock(sdmmc_storage_t *storage, u8 status[64])
     return ok;
 }
 
-static u32 sdr_step_below(u32 khz)
-{
-    for (unsigned i = 0; i < sizeof(sdr_ladder) / sizeof(sdr_ladder[0]); ++i)
-        if (sdr_ladder[i] < khz && sdr_ladder[i] <= EMUMMC_SDR_MAX_KHZ)
-            return sdr_ladder[i];
-    return 0;
-}
-
-/* A data error on an overclocked step: drop to the next step down (and
-   verify it), or to stock SDR104 below the last one. */
+/* A data error at the build's clock: retune at 199.68 MHz, then raise and
+   verify the clock again. */
 static bool sdr_recover(sdmmc_storage_t *storage, u8 status[64])
 {
-    ddr_policy_t *policy = &storage->ddr;
-    policy->sdr104_trial_active = false;
-    u32 next = sdr_step_below(policy->sdr_khz);
-    bool ok = sdr_back_to_native(storage) || set_sdr104(storage, status);
-    if (!ok)
+    storage->ddr.sdr104_trial_active = false;
+    if (!sdr_back_to_native(storage) && !set_sdr104(storage, status))
         return false;
-    if (!next) {
-        policy->sdr104_trial_rejected = true;
-        return true;
-    }
-    policy->sdr_khz = next;
     return sdr_overclock(storage, status);
 }
 
 /* Horizon (seen on an OLED, HOS 21.2.0) can reprogram SDMMC1's clock
    source after the handoff, to its own 199.68 MHz (PLLC4_OUT0 / 5) with
    the tuned sampling clock cleared, without our cached clock state
-   knowing. Checked before every command: put the accepted step back and
-   retune, or step down the ladder. */
-static bool sdr_guard(sdmmc_storage_t *storage, bool writing)
+   knowing. Checked before every command: put the build's clock back and
+   retune. */
+static bool sdr_guard(sdmmc_storage_t *storage)
 {
     static u32 overrides;
     ddr_policy_t *policy = &storage->ddr;
     sdmmc_t *host = storage->sdmmc;
     u32 car = clock_sdmmc1_source_reg();
-    if (car == policy->sdr_car && (host->regs->hostctl2 & SDHCI_CTRL_TUNED_CLK)) {
-        sdr_record_confirm(storage, writing);
+    if (car == policy->sdr_car && (host->regs->hostctl2 & SDHCI_CTRL_TUNED_CLK))
         return true;
-    }
     u64 old = host->deadline_us;
     host->deadline_us = 0;
     begin_budget(host, 300000);
@@ -1205,7 +977,7 @@ bool sdmmc_ddr200_before_io(sdmmc_storage_t *storage, u32 sector, bool writing)
     sdmmc_t *host = storage->sdmmc;
 #ifdef EMUMMC_SDR_OC
     if (policy->ready && policy->sdr104_trial_active)
-        return sdr_guard(storage, writing);
+        return sdr_guard(storage);
 #endif
     if (!policy->capable || !policy->ready)
         return policy->ready;

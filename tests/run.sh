@@ -19,7 +19,7 @@ done
 ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "$out/sdr104_trial"
 
 "${CC:-clang}" -std=gnu2x -O1 -g -ffunction-sections -fdata-sections \
-    -fsanitize=address,undefined -DINNER_HEAP_SIZE=0x8000 -DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=408000 \
+    -fsanitize=address,undefined -DINNER_HEAP_SIZE=0x8000 -DEMUMMC_SDR_OC -DEMUMMC_SDR_KHZ=408000 \
     tests/test_sdr104_trial.c -Wl,--gc-sections -o "$out/sdr104_trial_408"
 ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "$out/sdr104_trial_408"
 

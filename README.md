@@ -20,18 +20,13 @@ Every result is on the **[SDBench results page](https://dominatorul.github.io/sd
 |---|---|---|
 | **DDR200** | Cards that support DDR200 ([check here](https://wiki.switchroot.org/wiki/sd-card-guide)) | 199.68 MHz |
 | DDR166 | DDR200 cards that give errors on DDR200 | 166.4 MHz |
-| **SDR204** | Every other card, SanDisk included | up to 408 MHz |
-| SDR142 | SDR cards or consoles that don't like SDR204 | up to 285.26 MHz |
-| SDR166 / SDR250 | Trying a different ceiling | up to 332.8 / 499.2 MHz |
+| **SDR204** | Every other card, SanDisk included | 408 MHz |
+| SDR142 | Cards or consoles that don't run SDR204 | 285.26 MHz |
+| SDR166 / SDR250 | Trying other clocks | 332.8 / 499.2 MHz |
 
-Start with **DDR200** or **SDR204**. SDR204 picks the fastest clock up to
-408 MHz that your card and console handle; the first boot may hang once
-while it finds it (see below).
-
-Every build falls back on its own when a clock doesn't work: DDR to a
-lower DDR clock, SDR down through the lower clocks to stock speed. If an
-SDR clock hangs the boot, hold **POWER** for 12 seconds and boot again:
-the build remembers it and boots one step lower from then on.
+Start with **DDR200** or **SDR204**. Each build runs at its own clock
+only. If one doesn't boot or SDBench shows errors, restore your backup
+from a PC and try a lower build.
 
 ## Install
 

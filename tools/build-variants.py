@@ -18,10 +18,8 @@ next lower DDR clock after link errors, and to stock SDR104 if DDR can't
 be had.
 
 SDR builds: stock SDR104 from boot, never DDR. After Horizon opens the
-card they try the given clock first, then each lower step down to 204 MHz,
-and keep the first one that tunes and reads back identically. A step that
-hung the previous boot is skipped from then on (see the boot record in
-source/emmc/sdmmc_ddr200.c).
+card they raise it to the given clock, if it tunes and reads back
+identically there.
 
 Edit VARIANTS to add or change a clock. Every clock must be an entry in
 _clock_sdmmc_config_clock_host (source/soc/clock.c).
@@ -34,16 +32,15 @@ import zipfile
 from pathlib import Path
 
 # name: (extra compiler flags, what it runs, as the release notes put it)
-# Only the steps worth a build: lower SDR clocks are every SDR build's own
-# fallback. Any entry of the clock table works here, e.g.
-# 'SDR136': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=272000', ...).
+# Any entry of the clock table works here, e.g.
+# 'SDR136': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_KHZ=272000', ...).
 VARIANTS = {
     'DDR200': ('', 'DDR, card at 199.68 MHz (same mode as v1.0.2)'),
     'DDR166': ('-DEMUMMC_DDR200_SRC_KHZ=332800', 'DDR, card at 166.4 MHz'),
-    'SDR250': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=499200', 'SDR, card up to 499.2 MHz'),
-    'SDR204': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=408000', 'SDR, card up to 408 MHz'),
-    'SDR166': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=332800', 'SDR, card up to 332.8 MHz'),
-    'SDR142': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_MAX_KHZ=285257', 'SDR, card up to 285.26 MHz'),
+    'SDR250': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_KHZ=499200', 'SDR, card at 499.2 MHz'),
+    'SDR204': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_KHZ=408000', 'SDR, card at 408 MHz'),
+    'SDR166': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_KHZ=332800', 'SDR, card at 332.8 MHz'),
+    'SDR142': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_KHZ=285257', 'SDR, card at 285.26 MHz'),
 }
 
 
