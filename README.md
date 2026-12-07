@@ -95,7 +95,8 @@ The builds and their clocks are at the top of
   research. **naehrwert** wrote the original Hekate SDMMC driver.
   **jakibaki** wrote the KIP injection PoC. **switchbrew** and
   **devkitPro** provided the toolchain.
-
+  **Souldbminer** for the first sdr200 implementation
+  
 ## License
 
 GPLv2. See [LICENSE](LICENSE).
