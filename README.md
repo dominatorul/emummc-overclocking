@@ -48,13 +48,15 @@ card folders.
 | Build | Mode | Card clock | If it fails |
 |---|---|---|---|
 | **DDR200** | DDR | 199.68 MHz | DDR at 166.4 MHz, then stock SDR104 |
+| DDR166 | DDR | 166.4 MHz | DDR at 142.6 MHz, then stock SDR104 |
 | **SDR142** | SDR104, overclocked | up to 285.26 MHz | each lower SDR step, then stock SDR104 |
 | SDR166 | SDR104, overclocked | up to 332.8 MHz | each lower SDR step, then stock SDR104 |
 | SDR204 | SDR104, overclocked | up to 408 MHz | each lower SDR step, then stock SDR104 |
 | SDR250 | SDR104, overclocked | up to 499.2 MHz | each lower SDR step, then stock SDR104 |
 
-Lower clocks aren't separate builds: every SDR build falls back through
-them on its own, and DDR200 drops to 166.4 MHz after link errors.
+DDR166 is for DDR200 cards that keep making errors at 199.68 MHz. Lower
+SDR clocks aren't separate builds: every SDR build falls back through
+them on its own.
 Other clocks can be built with
 [tools/build-variants.py](tools/build-variants.py).
 
