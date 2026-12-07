@@ -764,6 +764,7 @@ static uint64_t controller_write(int mmc_id, unsigned int sector, unsigned int n
     u64 started = get_tmr_us();
     bool ok = _sdmmc_prepare_io(mmc_id, accessor);
     bool prepared = ok;
+    (void)prepared; /* probe builds snapshot failed writes */
     u64 locked = get_tmr_us();
     if (ok) {
         ddr_trace_stage(DdrWrite, mmc_id);
