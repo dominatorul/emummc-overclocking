@@ -19,6 +19,7 @@ Every result is on the **[SDBench results page](https://dominatorul.github.io/sd
 | Build | Use it for | Card clock |
 |---|---|---|
 | **DDR200** | Cards that support DDR200 ([check here](https://wiki.switchroot.org/wiki/sd-card-guide)) | 199.68 MHz |
+| DDR250 | Trying more speed on a DDR200 card | 249.6 MHz |
 | DDR166 | DDR200 cards that give errors on DDR200 | 166.4 MHz |
 | **SDR204** | Every other card, SanDisk included | 408 MHz |
 | SDR142 | Cards or consoles that don't run SDR204 | 285.26 MHz |

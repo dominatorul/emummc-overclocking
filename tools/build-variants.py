@@ -12,8 +12,7 @@ Modes are named by MB/s, as the SD spec does. DDR moves data on both clock
 edges, so DDR200 runs the card at 199.68 MHz. SDR moves data on one edge,
 so SDR142 runs it at 285.26 MHz.
 
-DDR builds: DDR from boot at the given clock, 199.68 MHz at most (DDR200
-is the card's highest DDR mode). They fall back to the
+DDR builds: DDR from boot at the given clock. They fall back to the
 next lower DDR clock after link errors, and to stock SDR104 if DDR can't
 be had.
 
@@ -35,6 +34,7 @@ from pathlib import Path
 # Any entry of the clock table works here, e.g.
 # 'SDR136': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_KHZ=272000', ...).
 VARIANTS = {
+    'DDR250': ('-DEMUMMC_DDR200_SRC_KHZ=499200', 'DDR, card at 249.6 MHz'),
     'DDR200': ('', 'DDR, card at 199.68 MHz (same mode as v1.0.2)'),
     'DDR166': ('-DEMUMMC_DDR200_SRC_KHZ=332800', 'DDR, card at 166.4 MHz'),
     'SDR250': ('-DEMUMMC_SDR_OC -DEMUMMC_SDR_KHZ=499200', 'SDR, card at 499.2 MHz'),
