@@ -61,6 +61,12 @@ volatile Handle *sdmmc_das_handle;
 file_based_ctxt f_emu;
 static bool fat_mounted = false;
 static bool native_sd_opened;
+#ifdef EMUMMC_TRY_SDR104
+static bool sdr_overclock_pending;
+#define SDR_OVERCLOCKED (sd_storage.ddr.sdr104_trial_active)
+#else
+#define SDR_OVERCLOCKED false
+#endif
 static bool native_ddr_verified;
 static unsigned native_sd_transitions;
 
@@ -109,8 +115,17 @@ static bool _ddr200_reassert(int mmc_id)
         return false;
     if (!boot_power_window_closed && get_tmr_us() >= boot_power_deadline)
         _ddr200_close_boot_power_window();
-    if (!sd_storage.ddr.capable)
+    if (!sd_storage.ddr.capable) {
+#ifdef EMUMMC_TRY_SDR104
+        /* Once per Horizon open: overclock the SDR104 link it set up. */
+        if (sdr_overclock_pending && native_sd_opened && !wait_for_native &&
+            _ddr200_power_ready() && sdmmc_ddr200_profile_ready(&sd_storage)) {
+            sdr_overclock_pending = false;
+            sdmmc_sdr_overclock_after_open(&sd_storage);
+        }
+#endif
         return sdmmc_ddr200_profile_ready(&sd_storage) && !wait_for_native;
+    }
     if (!_ddr200_power_ready()) {
         sdmmc_reset_private_dma();
         if (!sdmmc_get_sd_power_enabled())
@@ -548,6 +563,9 @@ static uint64_t controller_open(int mmc_id)
         mutex_lock_handler(FS_SDMMC_EMMC);
         --native_sd_transitions;
         native_sd_opened = !result;
+#ifdef EMUMMC_TRY_SDR104
+        sdr_overclock_pending = native_sd_opened;
+#endif
         /* Horizon's open resets the card, which turns its cache off. */
         sd_cache_power_lost();
         if (sd_sdmmc.wake_pending) {
@@ -602,7 +620,7 @@ static uint64_t controller_close(int mmc_id)
                 sd_sdmmc.wake_pending = true;
                 if (_ddr200_power_ready() && sd_storage.ddr.ready)
                     sd_cache_flush(&sd_storage);
-                bool standard = !sd_storage.ddr.capable ||
+                bool standard = (!sd_storage.ddr.capable && !SDR_OVERCLOCKED) ||
                     (_ddr200_power_ready() && sdmmc_ddr200_prepare_suspend(&sd_storage));
                 ddr_trace_power(DdrPowerHandback, standard);
                 /* Retire private DMA mappings after the final FS-owned

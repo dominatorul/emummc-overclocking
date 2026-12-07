@@ -25,6 +25,8 @@ static unsigned reads, power_sets, natives, tried[8], ntried;
 
 u64 get_tmr_us(void) { return 100000; }
 void armDCacheFlush(void *address, size_t size) { assert(address == window && size == sizeof(window)); }
+void sdmmc_set_ddr200_tap(sdmmc_t *target, u32 tap) { (void)target; (void)tap; assert(!"DDR200 tap on an SDR link"); }
+void ddr_trace_stage(enum DdrStage stage, u32 detail) { (void)stage; (void)detail; }
 void ddr_trace_functions(u16 d, u16 p, u8 sd, u8 sp) { (void)d; (void)p; (void)sd; (void)sp; }
 
 int sdmmc_calculate_fitting_dma_index(sdmmc_accessor_t *target, unsigned int blocks)
@@ -105,7 +107,9 @@ static void run(const char *name, u32 max_khz, bool tuning_fails, bool wrong_mod
     memset(window, 0x77, sizeof(window));
     u8 status[64];
 
-    bool ok = try_sdr104(&card, status);
+    enum SdrResult result = try_sdr104(&card, status);
+    bool ok = result == SdrAccepted;
+    assert(result == (ok ? SdrAccepted : dead ? SdrLost : SdrNative));
     printf("  %-34s ->", name);
     for (unsigned i = 0; i < ntried; ++i)
         printf(" %u", tried[i]);
@@ -123,13 +127,34 @@ static void run(const char *name, u32 max_khz, bool tuning_fails, bool wrong_mod
 int main(void)
 {
     puts("SDR104 overclock ladder:");
-    run("card good to 249.6 MHz", 249600, false, false, false, 0, true, 249600, 1);
-    run("reads corrupt above 221.9 MHz", 221866, false, false, false, 0, true, 221866, 2);
-    run("tuning fails above 204 MHz", 204000, true, false, false, 0, true, 204000, 3);
-    run("nothing above Horizon's clock", NativeClock, false, false, false, 0, false, 0, 3);
+    run("card good to 285.3 MHz", 400000, false, false, false, 0, true, 285257, 1);
+    run("card good to 249.6 MHz", 249600, false, false, false, 0, true, 249600, 3);
+    run("reads corrupt above 221.9 MHz", 221866, false, false, false, 0, true, 221866, 4);
+    run("tuning fails above 204 MHz", 204000, true, false, false, 0, true, 204000, 5);
+    run("nothing above Horizon's clock", NativeClock, false, false, false, 0, false, 0, 5);
     run("card not in SDR104", 400000, false, true, false, 0, false, 0, 0);
     run("card stops answering after a fail", 204000, false, false, true, 0, false, 0, 1);
     run("wake starts at the accepted step", 400000, false, false, false, 221866, true, 221866, 1);
     run("accepted step fails after wake", 204000, false, false, false, 221866, true, 204000, 2);
+    /* Data errors at runtime: step down one verified rung, then stock. */
+    card_model = (typeof(card_model)){.max_khz = 221866};
+    card.ddr.sdr_khz = 249600;
+    card.ddr.sdr104_trial_active = true;
+    card.ddr.sdr104_trial_rejected = false;
+    host.divisor = 249600;
+    reads = power_sets = natives = ntried = 0;
+    u8 status[64];
+    assert(sdr_recover(&card, status));
+    assert(card.ddr.sdr104_trial_active && card.ddr.sdr_khz == 221866 && host.divisor == 221866);
+    assert(ntried == 1 && tried[0] == 221866 && natives == 1);
+    puts("  error at 249.6 MHz                 -> 221866 accepted");
+
+    card.ddr.sdr_khz = 204000;
+    host.divisor = 204000;
+    ntried = natives = 0;
+    assert(sdr_recover(&card, status));
+    assert(!card.ddr.sdr104_trial_active && card.ddr.sdr104_trial_rejected);
+    assert(host.divisor == NativeClock && ntried == 0 && natives == 1);
+    puts("  error at 204 MHz                   -> stock SDR104");
     puts("SDR104 ladder accepts the fastest verified step, steps down, stops when the card is lost, restores DMA");
 }

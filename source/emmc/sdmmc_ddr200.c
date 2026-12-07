@@ -508,7 +508,7 @@ static bool restore_retained_ddr(sdmmc_storage_t *storage, enum DdrRate requeste
 
 #ifdef EMUMMC_TRY_SDR104
 #ifndef EMUMMC_SDR_MAX_KHZ
-#define EMUMMC_SDR_MAX_KHZ 249600
+#define EMUMMC_SDR_MAX_KHZ 285257
 #endif
 /* Overclocked SDR104 steps, fastest first. Each needs a CAR source the
    divider can make: PLLC4_OUT0 / 3.5, PLLP / 1.5, PLLC4_OUT0 / 4 and / 4.5,
@@ -558,26 +558,28 @@ static bool sdr_back_to_native(sdmmc_storage_t *storage)
         sdmmc_storage_wait_ready(storage, get_tmr_us() + 50000);
 }
 
-/* Runs after Horizon's native open, with Horizon's SDR104 link live. Walks
-   down the ladder from the last accepted step (or EMUMMC_SDR_MAX_KHZ): a
-   step must tune and then read every probe spot back identically twice.
-   A failed step returns to Horizon's clock and tuning before the next one;
-   if the card stops answering there, the ladder ends and the caller
-   restores DDR200 from scratch. */
-static bool try_sdr104(sdmmc_storage_t *storage, u8 status[64])
+enum SdrResult { SdrNative, SdrAccepted, SdrLost };
+
+/* Runs with a verified SDR104 link at the stock 199.68 MHz (Horizon's or
+   ours). Walks down the ladder from the cap (EMUMMC_SDR_MAX_KHZ, or the
+   last accepted step): a step must tune, answer CMD13 and read every
+   probe spot back identically twice. A failed step returns to 199.68 MHz
+   and retunes before the next one. SdrLost: the card stopped answering
+   even there, and the link must be rebuilt. */
+static enum SdrResult try_sdr104(sdmmc_storage_t *storage, u8 status[64])
 {
     sdmmc_t *host = storage->sdmmc;
     ddr_policy_t *policy = &storage->ddr;
     u8 backup[SdrProbeBlocks * 512];
     if (!storage->has_sector_access || storage->sec_cnt < 4096)
-        return false;
+        return SdrNative;
     char *dma = borrow_dma(SdrProbeBlocks, backup);
     if (!dma)
-        return false;
+        return SdrNative;
 
     u64 old = begin_budget(host, 900000);
     u64 sums[SdrProbeSpots];
-    bool ok = false;
+    enum SdrResult result = SdrNative;
     bool reference = sdmmc_sd_switch(storage, status, 0x00ffffff) &&
         status[16] == UHS_SDR104_BUS_SPEED && sdr_read_spots(storage, dma, sums, true);
     if (reference) {
@@ -586,24 +588,96 @@ static bool try_sdr104(sdmmc_storage_t *storage, u8 status[64])
         remember_functions(storage, status);
         sdmmc_sd_set_current_limit(storage, policy->power_support, status);
         u32 top = policy->sdr_khz ? policy->sdr_khz : EMUMMC_SDR_MAX_KHZ;
-        for (unsigned i = 0; i < sizeof(sdr_ladder) / sizeof(sdr_ladder[0]) && !ok; ++i) {
+        for (unsigned i = 0; i < sizeof(sdr_ladder) / sizeof(sdr_ladder[0]); ++i) {
             u32 khz = sdr_ladder[i];
             if (khz > top)
                 continue;
-            ok = sdmmc_setup_sdr104_trial_clock(host, khz) &&
+            bool ok = sdmmc_setup_sdr104_trial_clock(host, khz) &&
                 sdmmc_tuning_execute(host, SDHCI_TIMING_UHS_SDR104, MMC_SEND_TUNING_BLOCK) &&
                 sdmmc_storage_wait_ready(storage, get_tmr_us() + 50000);
             for (unsigned pass = 0; ok && pass < SdrPasses; ++pass)
                 ok = sdr_read_spots(storage, dma, sums, false);
-            if (ok)
+            if (ok) {
                 policy->sdr_khz = khz;
-            else if (!sdr_back_to_native(storage))
+                result = SdrAccepted;
                 break;
+            }
+            if (!sdr_back_to_native(storage)) {
+                result = SdrLost;
+                break;
+            }
         }
     }
     restore_dma(dma, backup, sizeof(backup));
     host->deadline_us = old;
-    return ok;
+    return result;
+}
+
+/* The last rung of every ladder: with the card on stock SDR104, try the
+   overclocked steps. Never fails a working link: a lost card is switched
+   back to SDR104 from scratch. Returns whether the link is usable. */
+static bool sdr_overclock(sdmmc_storage_t *storage, u8 status[64])
+{
+    ddr_policy_t *policy = &storage->ddr;
+    policy->sdr104_trial_active = false;
+    if (policy->sdr104_trial_rejected)
+        return true;
+    enum SdrResult result = try_sdr104(storage, status);
+    policy->sdr104_trial_active = result == SdrAccepted;
+    policy->sdr104_trial_rejected = result != SdrAccepted;
+    ddr_trace_stage(DdrReady, storage->sdmmc->divisor);
+    return result != SdrLost || set_sdr104(storage, status);
+}
+
+static u32 sdr_step_below(u32 khz)
+{
+    for (unsigned i = 0; i < sizeof(sdr_ladder) / sizeof(sdr_ladder[0]); ++i)
+        if (sdr_ladder[i] < khz && sdr_ladder[i] <= EMUMMC_SDR_MAX_KHZ)
+            return sdr_ladder[i];
+    return 0;
+}
+
+/* A data error on an overclocked step: drop to the next step down (and
+   verify it), or to stock SDR104 below the last one. */
+static bool sdr_recover(sdmmc_storage_t *storage, u8 status[64])
+{
+    ddr_policy_t *policy = &storage->ddr;
+    policy->sdr104_trial_active = false;
+    u32 next = sdr_step_below(policy->sdr_khz);
+    bool ok = sdr_back_to_native(storage) || set_sdr104(storage, status);
+    if (!ok)
+        return false;
+    if (!next) {
+        policy->sdr104_trial_rejected = true;
+        return true;
+    }
+    policy->sdr_khz = next;
+    return sdr_overclock(storage, status);
+}
+
+/* Cards without DDR200: Horizon's open leaves stock SDR104; overclock it. */
+bool sdmmc_sdr_overclock_after_open(sdmmc_storage_t *storage)
+{
+    ddr_policy_t *policy = &storage->ddr;
+    sdmmc_t *host = storage->sdmmc;
+    policy->resume_rate = DdrRateUnknown;
+    policy->sdr104_trial_active = false;
+    if (!policy->ready || policy->sdr104_trial_rejected)
+        return policy->ready;
+    u8 backup[512], status[64];
+    char *dma = borrow_dma(1, backup);
+    if (!dma)
+        return policy->ready;
+    bool previous_sdma = host->handoff_sdma;
+    host->handoff_sdma = true;
+    u64 old = begin_budget(host, 1500000);
+    sdmmc_card_clock_powersave(host, SDMMC_POWER_SAVE_DISABLE);
+    policy->ready = sdr_overclock(storage, status);
+    restore_dma(dma, backup, sizeof(backup));
+    sdmmc_card_clock_powersave(host, SDMMC_POWER_SAVE_ENABLE);
+    host->deadline_us = old;
+    host->handoff_sdma = previous_sdma;
+    return policy->ready;
 }
 #endif
 
@@ -624,17 +698,16 @@ bool sdmmc_ddr200_handoff(sdmmc_storage_t *storage)
     sdmmc_card_clock_powersave(host, SDMMC_POWER_SAVE_DISABLE);
     enum DdrRate requested = policy->resume_rate;
 #ifdef EMUMMC_TRY_SDR104
-    if (policy->sdr104_trial_active && requested == DdrRateSdr104)
-        requested = DdrRateFull;
     policy->sdr104_trial_active = false;
 #endif
     if (requested == DdrRateUnknown && policy->unstable)
         requested = policy->rate;
     if (requested == DdrRateUnknown)
         requested = DdrRateFull;
-#ifdef EMUMMC_FORCE_SDR104
-    /* Test build: keep Horizon's SDR104 timing behind our own transport,
-       to compare the card and this driver without DDR200. */
+#if defined(EMUMMC_FORCE_SDR104) || defined(EMUMMC_TRY_SDR104)
+    /* Test build / SDR build: keep Horizon's SDR104 link after its open
+       (the SDR build then overclocks it). Boot still uses DDR200 where the
+       card has it: SDR104 from boot hung on hardware. */
     requested = DdrRateSdr104;
 #endif
     policy->rate = DdrRateSdr104;
@@ -644,16 +717,9 @@ bool sdmmc_ddr200_handoff(sdmmc_storage_t *storage)
 
     bool want_ddr = policy->capable && requested >= DdrRateReduced;
     bool ok = false;
-#ifdef EMUMMC_TRY_SDR104
-    if (want_ddr && !policy->sdr104_trial_rejected) {
-        ok = try_sdr104(storage, status);
-        policy->sdr104_trial_active = ok;
-        policy->sdr104_trial_rejected = !ok;
-    }
-#endif
-    if (!ok && want_ddr)
+    if (want_ddr)
         sdmmc_ddr200_restore_host_cfg(host);
-    bool standard = !ok && probe_native_sdr104(storage, status);
+    bool standard = probe_native_sdr104(storage, status);
     if (standard && want_ddr) {
         remember_functions(storage, status);
         sdmmc_sd_set_current_limit(storage, policy->power_support, status);
@@ -676,11 +742,19 @@ bool sdmmc_ddr200_handoff(sdmmc_storage_t *storage)
              sdmmc_tuning_execute(host, SDHCI_TIMING_UHS_SDR104, MMC_SEND_TUNING_BLOCK) &&
              sdmmc_storage_wait_ready(storage, get_tmr_us() + 100000);
         storage->csd.busspeed = 104;
-    } else if (!ok && want_ddr) {
+    } else if (want_ddr) {
         ok = restore_retained_ddr(storage, requested, status);
     }
     if (!ok && standard && !want_ddr && policy->rate == DdrRateSdr104)
         ok = set_sdr104(storage, status);
+#ifdef EMUMMC_TRY_SDR104
+    /* If SDR104 can't be had after Horizon's open, DDR200 is the safety
+       net on cards that have it. */
+    if (!ok && policy->capable)
+        ok = fallback(storage, status) || serve_sdr104(storage, status);
+    if (ok && policy->rate == DdrRateSdr104)
+        ok = sdr_overclock(storage, status);
+#endif
     restore_dma(dma, backup, sizeof(backup));
     sdmmc_card_clock_powersave(host, SDMMC_POWER_SAVE_ENABLE);
     host->deadline_us = old;
@@ -772,13 +846,6 @@ static bool recover_io(sdmmc_storage_t *storage, u32 sector, bool degrade, const
     u64 old = begin_budget(host, 1500000);
     sdmmc_card_clock_powersave(host, SDMMC_POWER_SAVE_DISABLE);
     ddr_trace_read_recovery(host, false);
-#ifdef EMUMMC_TRY_SDR104
-    if (trial) {
-        policy->sdr104_trial_active = false;
-        policy->sdr104_trial_rejected = true;
-        sdmmc_ddr200_restore_host_cfg(host);
-    }
-#endif
     if (!trial && degrade) {
         policy->tune_failure = failed ? DdrDropRetryLimit : DdrDropDiagnostic;
         policy->tune_probes = 0;
@@ -788,7 +855,13 @@ static bool recover_io(sdmmc_storage_t *storage, u32 sector, bool degrade, const
         policy->tune_eye = policy->history[rate == DdrRateReduced].count ?
             policy->history[rate == DdrRateReduced].eyes[0] : (ddr_eye_t){DdrTapCount, 0};
     }
-    bool ok = (!trial && !degrade && train_link(storage, rate, DdrSweepRecovery, true, sector, failed_tap, failed)) ||
+    bool ok;
+#ifdef EMUMMC_TRY_SDR104
+    if (trial)
+        ok = sdr_recover(storage, status);
+    else
+#endif
+    ok = (!degrade && train_link(storage, rate, DdrSweepRecovery, true, sector, failed_tap, failed)) ||
         fallback(storage, status) || serve_sdr104(storage, status);
     if (ok)
         ddr_trace_read_recovery(host, true);
