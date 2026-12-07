@@ -400,7 +400,7 @@ int sdmmc_setup_ddr200_clock(sdmmc_t *sdmmc, bool reduced)
 		reduced ? SDMMC_DDR200_RECOVERY_SRC_KHZ : 0);
 }
 
-#ifdef EMUMMC_TRY_SDR104
+#ifdef EMUMMC_SDR_OC
 int sdmmc_setup_sdr104_trial_clock(sdmmc_t *sdmmc, u32 khz)
 {
 	return _sdmmc_setup_clock(sdmmc, SDHCI_TIMING_UHS_SDR104, khz);

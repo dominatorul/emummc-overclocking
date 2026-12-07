@@ -24,8 +24,8 @@
 extern sdmmc_t sd_sdmmc;
 extern sdmmc_storage_t sd_storage;
 
-#if defined(EMUMMC_FORCE_SDR104) || defined(EMUMMC_TRY_SDR104)
-/* Test build / SDR build: start at SDR104 so DDR200 is never used, even at boot. */
+#ifdef EMUMMC_SDR_OC
+/* SDR build: SDR104 from boot, DDR200 never used. */
 #define SD_DEFAULT_SPEED SD_UHS_SDR104
 #else
 #define SD_DEFAULT_SPEED SD_UHS_DDR208
@@ -36,7 +36,7 @@ static u32  sd_mode = SD_DEFAULT_SPEED;
 int nx_sd_init_retry(bool power_cycle)
 {
 	u32 bus_width = SDMMC_BUS_WIDTH_4;
-#if defined(EMUMMC_FORCE_SDR104) || defined(EMUMMC_TRY_SDR104)
+#ifdef EMUMMC_SDR_OC
 	u32 type = SDHCI_TIMING_UHS_SDR104;
 #else
 	u32 type = SDHCI_TIMING_UHS_DDR200;
@@ -67,7 +67,7 @@ int nx_sd_init_retry(bool power_cycle)
 	case SD_UHS_SDR104:
 		type = SDHCI_TIMING_UHS_SDR104;
 		break;
-#if !defined(EMUMMC_FORCE_SDR104) && !defined(EMUMMC_TRY_SDR104)
+#ifndef EMUMMC_SDR_OC
 	case SD_UHS_DDR208:
 		type = SDHCI_TIMING_UHS_DDR200;
 		break;

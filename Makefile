@@ -25,13 +25,13 @@ ARCH	:=	-march=armv8-a -mtune=cortex-a57 -mtp=soft -fPIE
 # Embedded in the KIP so SDBench can name the build: the release tag, or
 # tag-commits-hash for builds between releases.
 DDR200_VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
-DEFINES := -DINNER_HEAP_SIZE=0x8000 -DDDR200_VERSION=\"$(DDR200_VERSION)\" $(EXTRA_DEFINES)
+DEFINES := -DINNER_HEAP_SIZE=0x8000 -DDDR200_VERSION='"$(DDR200_VERSION)"' $(EXTRA_DEFINES)
 
 CFLAGS	:=	-Wall -O2 -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables \
 			$(ARCH) $(DEFINES)
 
 CFLAGS	+=	$(INCLUDE) -D__SWITCH__
-# Test builds: make TEST_FLAGS=-DEMUMMC_FORCE_SDR104 etc.
+# Variant builds: tools/build-variants.sh, or make TEST_FLAGS=-DEMUMMC_SDR_OC etc.
 CFLAGS	+=	$(TEST_FLAGS)
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++17
@@ -106,7 +106,8 @@ DEPENDS	:=	$(OFILES:.o=.d)
 all	:	$(OUTPUT)_unpacked.kip
 
 $(OUTPUT)_unpacked.kip	:	$(OUTPUT).kip
-	@hactool -t kip --uncompressed=$(OUTPUT)_unpacked.kip $(OUTPUT).kip
+	@if command -v hactool >/dev/null; then hactool -t kip --uncompressed=$(OUTPUT)_unpacked.kip $(OUTPUT).kip; \
+	else echo "no hactool: run tools/package-build.py for the unpacked KIP and KIPM"; fi
 
 $(OUTPUT).kip	:	$(OUTPUT).elf
 

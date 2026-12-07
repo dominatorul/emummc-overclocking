@@ -42,7 +42,7 @@ typedef struct {
     u64 last_write;
     u64 retry_at;
     bool narrow_pair, narrow_recalibrated;
-#ifdef EMUMMC_TRY_SDR104
+#ifdef EMUMMC_SDR_OC
     bool sdr104_trial_active, sdr104_trial_rejected;
     u32 sdr_khz; /* clock the trial last accepted; the ladder starts there */
     u32 sdr_car; /* CLK_SOURCE_SDMMC1 as we left it at that step */
@@ -177,10 +177,7 @@ static inline u64 ddr_retry_delay(unsigned failures)
 
 static inline bool ddr_should_upgrade(const ddr_policy_t *policy, u64 now)
 {
-#ifdef EMUMMC_FORCE_SDR104
-    return false;
-#endif
-#ifdef EMUMMC_TRY_SDR104
+#ifdef EMUMMC_SDR_OC
     if (policy->sdr104_trial_active)
         return false;
 #endif

@@ -1,13 +1,13 @@
 ---
 name: Test report
 about: Share benchmark results, a trace, or a crash with a release or test build
-title: "[Test] <card model> on <emuMMC-DDR200 version>"
+title: "[Test] <card model> on <build, e.g. v1.0.3-SDR142>"
 labels: test report
 ---
 
 **Setup**
 
-- emuMMC-DDR200 version:
+- emummc-overclocking build (zip name):
 - SD card (brand, model, size):
 - Console (Erista / Mariko, model):
 - HOS / Atmosphère / Hekate versions:

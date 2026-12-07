@@ -200,11 +200,19 @@
 
 
 #define SDMMC_DDR200_PLLP_SRC_KHZ 408000
+/* DDR module clock; the card runs at half of it (DDR200: 399.36 MHz).
+   Builds may pick another entry of the clock table (DDR166: 332800). */
 #if !defined(EMUMMC_DDR200_SRC_KHZ)
 #define EMUMMC_DDR200_SRC_KHZ 400000
 #endif
-#define SDMMC_DDR200_RECOVERY_SRC_KHZ 333000
-#define SDMMC_DDR200_RECOVERY_CARD_KHZ 166400
+/* Recovery after link errors: the next table entry down. */
+#if EMUMMC_DDR200_SRC_KHZ > 332800
+#define SDMMC_DDR200_RECOVERY_SRC_KHZ 332800
+#elif EMUMMC_DDR200_SRC_KHZ > 285257
+#define SDMMC_DDR200_RECOVERY_SRC_KHZ 285257
+#else
+#define SDMMC_DDR200_RECOVERY_SRC_KHZ 249600
+#endif
 
 #define SDMMC_HW_TAP_TUNING       0x100
 #define SDMMC_INVALID_TAP         0x100
@@ -319,7 +327,7 @@ void sdmmc_save_tap_value(sdmmc_t *sdmmc);
 int  sdmmc_setup_clock(sdmmc_t *sdmmc, u32 type);
 bool sdmmc_recalibrate_ddr200_pads(sdmmc_t *sdmmc);
 int  sdmmc_setup_ddr200_clock(sdmmc_t *sdmmc, bool reduced);
-#ifdef EMUMMC_TRY_SDR104
+#ifdef EMUMMC_SDR_OC
 int  sdmmc_setup_sdr104_trial_clock(sdmmc_t *sdmmc, u32 khz);
 #endif
 void sdmmc_set_ddr200_tap(sdmmc_t *sdmmc, u32 tap);

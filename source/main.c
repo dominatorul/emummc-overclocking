@@ -35,7 +35,7 @@
 // SDBench finds this string in bootloader/sys/emummc.kipm to name the build
 // in its log.
 __attribute__((used, section(".ddr200.version")))
-static const char ddr200_version[] = "emuMMC-DDR200 " DDR200_VERSION;
+static const char ddr200_version[] = "emummc-overclocking " DDR200_VERSION;
 
 void __init();
 void __initheap(void);

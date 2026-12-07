@@ -61,7 +61,7 @@ volatile Handle *sdmmc_das_handle;
 file_based_ctxt f_emu;
 static bool fat_mounted = false;
 static bool native_sd_opened;
-#ifdef EMUMMC_TRY_SDR104
+#ifdef EMUMMC_SDR_OC
 static bool sdr_overclock_pending;
 #define SDR_OVERCLOCKED (sd_storage.ddr.sdr104_trial_active)
 #else
@@ -138,7 +138,7 @@ static bool _ddr200_reassert(int mmc_id)
     if (!sd_storage.ddr.capable) {
         if (native_sd_opened)
             sd_sdmmc.wake_pending = false;
-#ifdef EMUMMC_TRY_SDR104
+#ifdef EMUMMC_SDR_OC
         /* Once per Horizon open: overclock the SDR104 link it set up. */
         if (sdr_overclock_pending && native_sd_opened && !wait_for_native &&
             _ddr200_power_ready() && sdmmc_ddr200_profile_ready(&sd_storage)) {
@@ -569,7 +569,7 @@ static uint64_t controller_open(int mmc_id)
         mutex_lock_handler(FS_SDMMC_EMMC);
         --native_sd_transitions;
         native_sd_opened = !result;
-#ifdef EMUMMC_TRY_SDR104
+#ifdef EMUMMC_SDR_OC
         sdr_overclock_pending = native_sd_opened;
 #endif
         /* Horizon's open resets the card, which turns its cache off. */
@@ -739,11 +739,6 @@ static uint64_t controller_read(void *buf, uint64_t bufSize, int mmc_id, unsigne
                 mutex_unlock_handler(mmc_id);
                 return 0;
             }
-#ifdef EMUMMC_SDR_PROBE
-            /* Test build: snapshot the trace instead of letting FS's caller
-               abort without it. */
-            fatal_abort(Fatal_DdrRead);
-#endif
             mutex_unlock_handler(mmc_id);
             return FS_READ_WRITE_ERROR;
         }
@@ -769,8 +764,6 @@ static uint64_t controller_write(int mmc_id, unsigned int sector, unsigned int n
     bool nand = mmc_id == FS_SDMMC_EMMC;
     u64 started = get_tmr_us();
     bool ok = _sdmmc_prepare_io(mmc_id, accessor);
-    bool prepared = ok;
-    (void)prepared; /* probe builds snapshot failed writes */
     u64 locked = get_tmr_us();
     if (ok) {
         ddr_trace_stage(DdrWrite, mmc_id);
@@ -789,10 +782,6 @@ static uint64_t controller_write(int mmc_id, unsigned int sector, unsigned int n
         if (!nand && ok && num_sectors <= DdrSmallWriteBlocks)
             ddr_trace_small_write(locked - started, get_tmr_us() - started);
     }
-#ifdef EMUMMC_SDR_PROBE
-    if (!ok && prepared && !nand)
-        fatal_abort(Fatal_DdrWrite);
-#endif
     mutex_unlock_handler(mmc_id);
     return ok ? 0 : FS_READ_WRITE_ERROR;
 }

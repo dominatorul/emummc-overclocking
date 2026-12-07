@@ -136,7 +136,7 @@ bool sd_cache_flush(sdmmc_storage_t *storage);
 void sd_cache_power_lost(void);
 bool sd_cache_idle_due(u64 now);
 bool sdmmc_ddr200_handoff(sdmmc_storage_t *storage);
-#ifdef EMUMMC_TRY_SDR104
+#ifdef EMUMMC_SDR_OC
 bool sdmmc_sdr_overclock_after_open(sdmmc_storage_t *storage);
 #endif
 bool sdmmc_ddr200_prepare_suspend(sdmmc_storage_t *storage);

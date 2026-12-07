@@ -176,7 +176,7 @@ void clock_disable(const sclock_t *clk);
 void clock_enable_i2c5();
 void clock_disable_i2c5();
 bool clock_sdmmc_config_clock_source(u32 *pclock, u32 id, u32 val);
-#ifdef EMUMMC_TRY_SDR104
+#ifdef EMUMMC_SDR_OC
 u32 clock_sdmmc1_measure_khz(void);
 u32 clock_sdmmc1_source_reg(void);
 #endif

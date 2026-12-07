@@ -1,5 +1,10 @@
 # SDBench changelog
 
+## 1.2.4
+
+- Names emummc-overclocking builds (`emuMMC driver: emummc-overclocking
+  v1.0.3 SDR250`, for example) as well as older emuMMC-DDR200 builds.
+
 ## 1.2.3
 
 - The log header also has the console model (`Console:`), the CPU, GPU and

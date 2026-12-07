@@ -30,11 +30,11 @@
 constexpr u64 KiB = 1024, MiB = 1024 * KiB;
 #ifdef SDBENCH_DEV
 // Developer build: a short read check, then a detailed write test.
-#define VERSION "1.2.3-dev"
+#define VERSION "1.2.4-dev"
 #define LOG_PATH "sdmc:/bench/sdbench-dev.log"
 constexpr u64 FixtureSize = 128 * MiB;
 #else
-#define VERSION "1.2.3"
+#define VERSION "1.2.4"
 #define LOG_PATH "sdmc:/bench/sdbench.log"
 constexpr u64 FixtureSize = 512 * MiB;
 #endif
@@ -594,10 +594,10 @@ static const KnownKip KnownKips[] = {
     {"a0154fcbd43dad6ef5d076e5565ed4a8216686aeab89b3107878f33d33a63d22", "stock emuMMC (Hekate 6.5.5)"},
 };
 
-// Names the emuMMC build Hekate loads: the version string newer
-// emuMMC-DDR200 builds carry, else a known release hash, else the hash.
+// Names the emuMMC build Hekate loads: the version string newer builds
+// carry, else a known release hash, else the hash.
 static void PrintDriver() {
-    static const char marker[] = "emuMMC-DDR200 v";
+    static const char *const markers[] = {"emummc-overclocking v", "emuMMC-DDR200 v"};
     FILE *f = fopen("sdmc:/bootloader/sys/emummc.kipm", "rb");
     if (!f) {
         Print("emuMMC driver: emummc.kipm not found\n");
@@ -610,7 +610,10 @@ static void PrintDriver() {
         Print("emuMMC driver: emummc.kipm could not be read\n");
         return;
     }
-    const u8 *hit = static_cast<const u8 *>(memmem(buffer, size, marker, sizeof(marker) - 1));
+    const u8 *hit = nullptr;
+    for (const char *marker : markers)
+        if (!hit)
+            hit = static_cast<const u8 *>(memmem(buffer, size, marker, strlen(marker)));
     if (hit) {
         char name[64];
         size_t n = 0;

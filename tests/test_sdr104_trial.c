@@ -32,7 +32,8 @@ void sdmmc_card_clock_powersave(sdmmc_t *target, int enable) { assert(target == 
 static struct { u32 count, car; bool restored; } override_row;
 void ddr_trace_sdr_override(u32 count, u32 car, bool restored) { override_row = (typeof(override_row)){count, car, restored}; }
 
-u64 get_tmr_us(void) { return 100000; }
+static u64 now_us = 100000;
+u64 get_tmr_us(void) { return now_us; }
 void armDCacheFlush(void *address, size_t size) { assert(address == window && size == sizeof(window)); }
 void sdmmc_set_ddr200_tap(sdmmc_t *target, u32 tap) { (void)target; (void)tap; assert(!"DDR200 tap on an SDR link"); }
 void ddr_trace_stage(enum DdrStage stage, u32 detail) { (void)stage; (void)detail; }
@@ -60,10 +61,31 @@ void sdmmc_sd_set_current_limit(sdmmc_storage_t *storage, u16 current_limit, u8 
     memset(window, 0xCC, sizeof(window)); /* a real CMD6 lands in the DMA window */
 }
 
+/* Sectors below the first partition, for the boot record. */
+static u8 low[64][512];
+static u32 low_base;          /* card sector of low[0] */
+static unsigned record_writes;
+static bool record_write_fails;
+
 int sdmmc_storage_transfer(sdmmc_storage_t *storage, u32 *done, u32 sector,
     u32 count, void *buffer, u32 write)
 {
-    assert(storage == &card && count == 2 && buffer == window && !write);
+    assert(storage == &card && buffer == window);
+    if (count == 1) {
+        u8 *at = sector < 64 ? low[sector] : sector >= low_base && sector < low_base + 64 ? low[sector - low_base] : NULL;
+        assert(at && (!write || sector >= low_base));
+        if (write) {
+            if (record_write_fails)
+                return 0;
+            ++record_writes;
+            memcpy(at, window, 512);
+        } else {
+            memcpy(window, at, 512);
+        }
+        *done = 1;
+        return 1;
+    }
+    assert(count == 2 && !write);
     assert(sector % 2048 == 0 && sector + count <= Sectors);
     ++reads;
     for (unsigned i = 0; i < sizeof(window); ++i)
@@ -92,13 +114,13 @@ int sdmmc_setup_sdr104_trial_clock(sdmmc_t *target, u32 khz)
 int sdmmc_tuning_execute(sdmmc_t *target, u32 type, u32 command)
 {
     assert(target == &host && type == SDHCI_TIMING_UHS_SDR104 && command == MMC_SEND_TUNING_BLOCK);
-    assert(host.deadline_us == 400000); /* each step has its own 300 ms */
+    assert(host.deadline_us == now_us + 300000); /* each step has its own 300 ms */
     return !(card_model.tuning_fails_above && host.divisor > card_model.max_khz);
 }
 
 bool sdmmc_storage_wait_ready(sdmmc_storage_t *storage, u64 deadline)
 {
-    assert(storage == &card && deadline == 150000);
+    assert(storage == &card && deadline == now_us + 50000);
     return !(card_model.dead_at_native && host.divisor == NativeClock);
 }
 
@@ -163,9 +185,108 @@ static unsigned above(u32 khz)
     return n;
 }
 
+/* MBR with FAT32 at 32768 (hekate's layout) and an emuMMC partition. */
+static void fresh_card(void)
+{
+    memset(low, 0, sizeof(low));
+    low_base = 32768 - 32;
+    low[0][510] = 0x55;
+    low[0][511] = 0xAA;
+    u8 *e = &low[0][446];
+    e[4] = 0x0C; e[9] = 0x80;                         /* FAT32 at 32768 */
+    e += 16; e[4] = 0xE0; e[10] = 0x6D; e[11] = 0x3A; /* emuMMC further in */
+    memset(&sdr_boot, 0, sizeof(sdr_boot));
+}
+
+static const sdr_record_t *record(void) { return (const sdr_record_t *)low[31]; }
+
+/* One boot: the ladder from the cap on a card good to max_khz. */
+static u32 boot(u32 max_khz)
+{
+    sdr_boot.state = RecordUnread;
+    sdr_boot.pending = false;
+    card_model = (typeof(card_model)){.max_khz = max_khz};
+    card.ddr.sdr_khz = 0;
+    host.divisor = NativeClock;
+    host.deadline_us = 160000;
+    memset(window, 0x77, sizeof(window));
+    reads = power_sets = natives = ntried = 0;
+    u8 status[64];
+    enum SdrResult result = try_sdr104(&card, status);
+    for (unsigned j = 0; j < sizeof(window); ++j)
+        assert(window[j] == 0x77);
+    return result == SdrAccepted ? card.ddr.sdr_khz : 0;
+}
+
+static void test_boot_record(void)
+{
+    host.regs = &fake_regs;
+    fresh_card();
+    u32 top = MIN((u32)EMUMMC_SDR_MAX_KHZ, 332800u);
+    /* Boot 1 runs at the top step and writes it down as unconfirmed. */
+    assert(boot(332800) == top && sdr_boot.state == RecordOn && sdr_boot.sector == 32767);
+    assert(record()->magic == SDR_RECORD_MAGIC && record()->trying == top && !record()->confirmed);
+    /* It hangs: boot 2 stays below it. */
+    u32 below = sdr_step_below(top);
+    assert(boot(332800) == below && record()->ceiling == below && record()->trying == below);
+    printf("  boot hung at %u kHz            -> next boot %u kHz\n", top, below);
+    /* Boot 2 lives long enough: confirmed, and the ceiling stays. */
+    card.ddr.ready = card.ddr.sdr104_trial_active = true;
+    card.ddr.sdr104_trial_rejected = false;
+    car_reg = card.ddr.sdr_car;
+    fake_regs.hostctl2 = SDHCI_CTRL_TUNED_CLK;
+    unsigned writes = record_writes;
+    now_us += SdrConfirmUs / 2;
+    assert(sdr_guard(&card, true) && record_writes == writes);
+    now_us += SdrConfirmUs;
+    assert(sdr_guard(&card, false) && record_writes == writes); /* waits for a write */
+    memset(window, 0x55, sizeof(window));
+    assert(sdr_guard(&card, true) && record_writes == writes + 1);
+    for (unsigned j = 0; j < sizeof(window); ++j)
+        assert(window[j] == 0x55); /* Horizon's write data put back */
+    assert(record()->confirmed == below && !record()->trying && !sdr_boot.pending);
+    assert(sdr_guard(&card, true) && record_writes == writes + 1);
+    assert(boot(332800) == below && record()->ceiling == below);
+    puts("  confirmed boot                     -> record kept, ceiling stays");
+    /* A sector that isn't blank or ours: record off, stay at the safe step. */
+    fresh_card();
+    low[31][7] = 0x42;
+    assert(boot(332800) == MIN(top, (u32)SdrSafeKhz) && sdr_boot.state == RecordOff && low[31][7] == 0x42);
+    /* Partition right after the MBR: no room. */
+    fresh_card();
+    low[0][446 + 9] = 0x08; /* FAT32 at 2048 */
+    assert(boot(332800) == MIN(top, (u32)SdrSafeKhz) && sdr_boot.state == RecordOff);
+    puts("  record sector in use or no gap     -> record off, at most 285257 kHz");
+    /* Another card in the slot: its own record. */
+    fresh_card();
+    assert(boot(332800) == top);
+    card.raw_cid[0] ^= 1;
+    assert(boot(332800) == top && record()->card == sdr_card_id(&card));
+    card.raw_cid[0] ^= 1;
+    /* Even the lowest step hung: stock SDR104 from then on. */
+    fresh_card();
+    for (u32 k = boot(332800); k; k = boot(332800))
+        ;
+    assert(record()->ceiling == 1);
+    /* The record write fails: that step isn't used. */
+    fresh_card();
+    record_write_fails = true;
+    assert(boot(332800) == 0);
+    record_write_fails = false;
+    card.ddr.ready = card.ddr.sdr104_trial_active = false;
+    memset(&sdr_boot, 0, sizeof(sdr_boot));
+    sdr_boot.state = RecordBypassed;
+    now_us = 100000;
+    puts("SDR boot record drops a step that hung the boot, confirms after 2 minutes, stays off a used sector");
+}
+
 int main(void)
 {
     printf("cap %u kHz\n", EMUMMC_SDR_MAX_KHZ);
+#ifndef EMUMMC_SDR_PROBE
+    test_boot_record();
+#endif
+    sdr_boot.state = RecordBypassed;
 #ifdef EMUMMC_SDR_PROBE
     /* First call probes every step with reads only, then runs at the cap. */
     host.regs = &fake_regs;
@@ -241,12 +362,12 @@ int main(void)
     car_reg = card.ddr.sdr_car = 0x10000000u | 285257;
     fake_regs.hostctl2 = SDHCI_CTRL_TUNED_CLK;
     ntried = invalidations = 0;
-    assert(sdr_guard(&card) && ntried == 0 && invalidations == 0);
+    assert(sdr_guard(&card, false) && ntried == 0 && invalidations == 0);
     car_reg = 0xE0000008u;                       /* Horizon's 199.68 MHz */
     fake_regs.hostctl2 &= ~SDHCI_CTRL_TUNED_CLK; /* and its tuning gone */
     guard_mode = true;
     host.deadline_us = 0;
-    assert(sdr_guard(&card));
+    assert(sdr_guard(&card, false));
     assert(ntried == 1 && tried[0] == 285257 && invalidations == 1);
     assert(card.ddr.sdr_car == (0x10000000u | 285257) && card.ddr.sdr104_trial_active);
     assert(override_row.count == 1 && override_row.car == 0xE0000008u && override_row.restored);
@@ -259,7 +380,7 @@ int main(void)
     fake_regs.hostctl2 &= ~SDHCI_CTRL_TUNED_CLK;
     ntried = natives = reads = 0;
     host.deadline_us = 400000;
-    assert(sdr_guard(&card));
+    assert(sdr_guard(&card, false));
     guard_mode = false;
     assert(card.ddr.sdr104_trial_active && card.ddr.sdr_khz == 249600 && host.divisor == 249600);
     assert(override_row.count == 2 && override_row.restored);

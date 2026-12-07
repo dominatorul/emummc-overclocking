@@ -308,8 +308,8 @@ static int _clock_sdmmc_config_clock_host(u32 *pclock, u32 id, u32 val)
 		*pclock = 199680;
 		divisor = 0;  // 1 div.
 		break;
-#ifdef EMUMMC_TRY_SDR104
-	/* Overclocked SDR104 steps. The divider is 7.1 fixed point: (n + 2) / 2.
+	/* Overclock entries: SDR104 card clocks and DDR module clocks (the card
+	   runs at half). The divider is 7.1 fixed point: (n + 2) / 2.
 	   PLLP_OUT0 is 408 MHz, PLLC4_OUT0 998.4 MHz. */
 	case 204000:
 		*pclock = 204000;
@@ -379,18 +379,10 @@ static int _clock_sdmmc_config_clock_host(u32 *pclock, u32 id, u32 val)
 		if (!_clock_enable_pllc4())
 			return 0;
 		break;
-#endif
 	case 400000:
 		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
 		*pclock = 399360;
 		divisor = 3;  // 2.5 div.
-		if (!_clock_enable_pllc4())
-			return 0;
-		break;
-	case SDMMC_DDR200_RECOVERY_SRC_KHZ:
-		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
-		*pclock = 2 * SDMMC_DDR200_RECOVERY_CARD_KHZ;
-		divisor = 4;  // 3 div.
 		if (!_clock_enable_pllc4())
 			return 0;
 		break;
@@ -544,7 +536,7 @@ void clock_sdmmc_disable(u32 id)
 	_clock_sdmmc_is_reset(id);
 }
 
-#ifdef EMUMMC_TRY_SDR104
+#ifdef EMUMMC_SDR_OC
 /* Measure SDMMC1's module clock with the CAR's PTO counter against the
    32.768 kHz reference (hekate's clock_get_dev_freq). With the SDHCI
    divider at 1 in SDR mode, this is the card clock. 0 on timeout. */
@@ -576,7 +568,7 @@ u32 clock_sdmmc1_measure_khz(void)
 }
 #endif
 
-#ifdef EMUMMC_TRY_SDR104
+#ifdef EMUMMC_SDR_OC
 u32 clock_sdmmc1_source_reg(void)
 {
 	return CLOCK(CLK_RST_CONTROLLER_CLK_SOURCE_SDMMC1);
