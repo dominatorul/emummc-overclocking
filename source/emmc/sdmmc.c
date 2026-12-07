@@ -1087,12 +1087,20 @@ void sdmmc_sd_set_current_limit(sdmmc_storage_t *storage, u16 current_limit, u8 
 {
 	u32 pwr = SD_SET_CURRENT_LIMIT_200;
 
-	if (current_limit & SD_MAX_CURRENT_800)
-		pwr = SD_SET_CURRENT_LIMIT_800;
-	else if (current_limit & SD_MAX_CURRENT_600)
-		pwr = SD_SET_CURRENT_LIMIT_600;
-	else if (current_limit & SD_MAX_CURRENT_400)
+	/* Function group 4 is a power limit: 0.72, 1.44, 2.16 or 2.88 W.
+	   UHS-I allows at most 1.44 W, and hekate stopped selecting more in
+	   2024. Some cards don't cap themselves: the Samsung T7 microSD lists
+	   up to 800 mA in SDR104 and DDR200 and failed its first SD write after
+	   Horizon's SD open with 2.88 W selected. Nintendo's driver keeps the
+	   0.72 W default. */
+	if (current_limit & (SD_MAX_CURRENT_400 | SD_MAX_CURRENT_600 | SD_MAX_CURRENT_800))
 		pwr = SD_SET_CURRENT_LIMIT_400;
+
+#ifdef EMUMMC_SD_POWER_DEFAULT
+	/* Test build: leave the card at its 0.72 W default, like Nintendo. */
+	(void)storage; (void)buf;
+	return;
+#endif
 
 	_sd_storage_switch(storage, buf, SD_SWITCH_SET, 3, pwr);
 

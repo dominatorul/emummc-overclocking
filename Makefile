@@ -31,6 +31,8 @@ CFLAGS	:=	-Wall -O2 -ffunction-sections -fdata-sections -fno-asynchronous-unwind
 			$(ARCH) $(DEFINES)
 
 CFLAGS	+=	$(INCLUDE) -D__SWITCH__
+# Test builds: make TEST_FLAGS=-DEMUMMC_FORCE_SDR104 etc.
+CFLAGS	+=	$(TEST_FLAGS)
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++17
 
