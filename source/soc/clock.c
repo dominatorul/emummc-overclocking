@@ -576,3 +576,9 @@ u32 clock_sdmmc1_measure_khz(void)
 }
 #endif
 
+#ifdef EMUMMC_TRY_SDR104
+u32 clock_sdmmc1_source_reg(void)
+{
+	return CLOCK(CLK_RST_CONTROLLER_CLK_SOURCE_SDMMC1);
+}
+#endif

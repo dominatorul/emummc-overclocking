@@ -45,6 +45,7 @@ typedef struct {
 #ifdef EMUMMC_TRY_SDR104
     bool sdr104_trial_active, sdr104_trial_rejected;
     u32 sdr_khz; /* clock the trial last accepted; the ladder starts there */
+    u32 sdr_car; /* CLK_SOURCE_SDMMC1 as we left it at that step */
 #endif
     u8 tune_failure, tune_probes;
     ddr_eye_t tune_eye;

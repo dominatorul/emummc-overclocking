@@ -6,7 +6,7 @@
 #include "../nx/cache.h"
 #include "../utils/ddr_trace.h"
 #include "../utils/util.h"
-#ifdef EMUMMC_SDR_PROBE
+#ifdef EMUMMC_TRY_SDR104
 #include "../soc/clock.h"
 #endif
 
@@ -668,6 +668,7 @@ static enum SdrResult try_sdr104(sdmmc_storage_t *storage, u8 status[64])
                 ok = sdr_read_spots(storage, dma, sums, false) == SpotsMatch;
             if (ok) {
                 policy->sdr_khz = khz;
+                policy->sdr_car = clock_sdmmc1_source_reg();
                 result = SdrAccepted;
                 break;
             }
@@ -735,6 +736,41 @@ static bool sdr_recover(sdmmc_storage_t *storage, u8 status[64])
     }
     policy->sdr_khz = next;
     return sdr_overclock(storage, status);
+}
+
+/* Horizon (seen on an OLED, HOS 21.2.0) can reprogram SDMMC1's clock
+   source after the handoff, to its own 199.68 MHz (PLLC4_OUT0 / 5) with
+   the tuned sampling clock cleared, without our cached clock state
+   knowing. Checked before every command: put the accepted step back and
+   retune, or step down the ladder. */
+static bool sdr_guard(sdmmc_storage_t *storage)
+{
+    static u32 overrides;
+    ddr_policy_t *policy = &storage->ddr;
+    sdmmc_t *host = storage->sdmmc;
+    u32 car = clock_sdmmc1_source_reg();
+    if (car == policy->sdr_car && (host->regs->hostctl2 & SDHCI_CTRL_TUNED_CLK))
+        return true;
+    u64 old = host->deadline_us;
+    host->deadline_us = 0;
+    begin_budget(host, 300000);
+    bool powersave = host->powersave_enabled;
+    sdmmc_card_clock_powersave(host, SDMMC_POWER_SAVE_DISABLE);
+    clock_sdmmc_invalidate_clock_source(SDMMC_1);
+    bool ok = sdmmc_setup_sdr104_trial_clock(host, policy->sdr_khz) &&
+        sdmmc_tuning_execute(host, SDHCI_TIMING_UHS_SDR104, MMC_SEND_TUNING_BLOCK) &&
+        sdmmc_storage_wait_ready(storage, get_tmr_us() + 50000);
+    if (ok) {
+        policy->sdr_car = clock_sdmmc1_source_reg();
+    } else {
+        u8 status[64];
+        ok = sdr_recover(storage, status);
+    }
+    sdmmc_card_clock_powersave(host, powersave);
+    host->deadline_us = old;
+    ddr_trace_sdr_override(++overrides, car, ok);
+    policy->ready = ok;
+    return ok;
 }
 
 /* Cards without DDR200: Horizon's open leaves stock SDR104; overclock it. */
@@ -968,6 +1004,10 @@ bool sdmmc_ddr200_before_io(sdmmc_storage_t *storage, u32 sector, bool writing)
 {
     ddr_policy_t *policy = &storage->ddr;
     sdmmc_t *host = storage->sdmmc;
+#ifdef EMUMMC_TRY_SDR104
+    if (policy->ready && policy->sdr104_trial_active)
+        return sdr_guard(storage);
+#endif
     if (!policy->capable || !policy->ready)
         return policy->ready;
 

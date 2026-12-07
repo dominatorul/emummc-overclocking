@@ -45,6 +45,16 @@ void ddr_trace_sdr_probe(unsigned step, u32 khz, u32 measured_khz, u8 result, u8
         ((u64)result << 8) | tap;
 }
 
+void ddr_trace_sdr_override(u32 count, u32 car, bool restored)
+{
+    /* Row 12 of the probe ring, after the 11 ladder steps. Without a probe
+       the ring holds hook reads, so only probe builds keep this. */
+    if (!sdr_probe_recorded)
+        return;
+    u64 *ring = (u64 *)&history[RuntimeCount];
+    ring[12] = ((u64)restored << 63) | ((u64)MIN(count, 0x7fffffffu) << 32) | car;
+}
+
 void ddr_trace_stream_request(u32 sector, u32 blocks, u8 flags, u64 wait_us)
 {
     if (sdr_probe_recorded)

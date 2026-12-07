@@ -22,6 +22,15 @@ static struct {
     bool tuning_fails_above, wrong_mode, dead_at_native;
 } card_model;
 static unsigned reads, power_sets, natives, tried[16], ntried;
+static t210_sdmmc_t fake_regs;
+static u32 car_reg;           /* CLK_SOURCE_SDMMC1 as the hardware holds it */
+static bool guard_mode;       /* the guard reprograms from Horizon's clock */
+static unsigned invalidations, powersave_calls;
+u32 clock_sdmmc1_source_reg(void) { return car_reg; }
+void clock_sdmmc_invalidate_clock_source(u32 id) { assert(id == SDMMC_1); ++invalidations; }
+void sdmmc_card_clock_powersave(sdmmc_t *target, int enable) { assert(target == &host); (void)enable; ++powersave_calls; }
+static struct { u32 count, car; bool restored; } override_row;
+void ddr_trace_sdr_override(u32 count, u32 car, bool restored) { override_row = (typeof(override_row)){count, car, restored}; }
 
 u64 get_tmr_us(void) { return 100000; }
 void armDCacheFlush(void *address, size_t size) { assert(address == window && size == sizeof(window)); }
@@ -67,7 +76,7 @@ int sdmmc_storage_transfer(sdmmc_storage_t *storage, u32 *done, u32 sector,
 
 int sdmmc_setup_sdr104_trial_clock(sdmmc_t *target, u32 khz)
 {
-    assert(target == &host && host.divisor == NativeClock);
+    assert(target == &host && (guard_mode || host.divisor == NativeClock));
 #ifndef EMUMMC_SDR_PROBE
     assert(khz <= EMUMMC_SDR_MAX_KHZ);
 #endif
@@ -75,6 +84,8 @@ int sdmmc_setup_sdr104_trial_clock(sdmmc_t *target, u32 khz)
         ntried = 0; /* the probe tries every step */
     tried[ntried++] = khz;
     host.divisor = khz;
+    car_reg = 0x10000000u | khz; /* stand-in for the register value */
+    fake_regs.hostctl2 |= SDHCI_CTRL_TUNED_CLK;
     return 1;
 }
 
@@ -96,11 +107,11 @@ int sdmmc_setup_clock(sdmmc_t *target, u32 type)
     assert(target == &host && type == SDHCI_TIMING_UHS_SDR104 && host.divisor != NativeClock);
     ++natives;
     host.divisor = NativeClock;
+    car_reg = 0x60000000u;
     return 1;
 }
 
 #ifdef EMUMMC_SDR_PROBE
-static t210_sdmmc_t fake_regs;
 static struct { u32 khz, measured; u8 result, tap; } rows[16];
 static unsigned nrows;
 u32 clock_sdmmc1_measure_khz(void) { return host.divisor; }
@@ -219,5 +230,41 @@ int main(void)
     assert(!card.ddr.sdr104_trial_active && card.ddr.sdr104_trial_rejected);
     assert(host.divisor == NativeClock && ntried == 0 && natives == 1);
     puts("  error at 204 MHz                   -> stock SDR104");
+    /* Horizon reprograms the clock behind us: the guard puts it back. */
+    host.regs = &fake_regs;
+    card_model = (typeof(card_model)){.max_khz = 400000};
+    card.ddr.ready = true;
+    card.ddr.sdr104_trial_active = true;
+    card.ddr.sdr104_trial_rejected = false;
+    card.ddr.sdr_khz = 285257;
+    host.divisor = 285257;
+    car_reg = card.ddr.sdr_car = 0x10000000u | 285257;
+    fake_regs.hostctl2 = SDHCI_CTRL_TUNED_CLK;
+    ntried = invalidations = 0;
+    assert(sdr_guard(&card) && ntried == 0 && invalidations == 0);
+    car_reg = 0xE0000008u;                       /* Horizon's 199.68 MHz */
+    fake_regs.hostctl2 &= ~SDHCI_CTRL_TUNED_CLK; /* and its tuning gone */
+    guard_mode = true;
+    host.deadline_us = 0;
+    assert(sdr_guard(&card));
+    assert(ntried == 1 && tried[0] == 285257 && invalidations == 1);
+    assert(card.ddr.sdr_car == (0x10000000u | 285257) && card.ddr.sdr104_trial_active);
+    assert(override_row.count == 1 && override_row.car == 0xE0000008u && override_row.restored);
+    assert(host.deadline_us == 0);
+    puts("  Horizon resets the clock           -> 285257 restored");
+
+    /* Restoring fails: step down instead. */
+    card_model.max_khz = 249600;
+    card_model.tuning_fails_above = true;
+    fake_regs.hostctl2 &= ~SDHCI_CTRL_TUNED_CLK;
+    ntried = natives = reads = 0;
+    host.deadline_us = 400000;
+    assert(sdr_guard(&card));
+    guard_mode = false;
+    assert(card.ddr.sdr104_trial_active && card.ddr.sdr_khz == 249600 && host.divisor == 249600);
+    assert(override_row.count == 2 && override_row.restored);
+    puts("  restore fails at 285.3 MHz         -> 272000 249600, 249600 accepted");
+    card.ddr.ready = false;
+    card.ddr.sdr104_trial_active = false;
     puts("SDR104 ladder accepts the fastest verified step, steps down, stops when the card is lost, restores DMA");
 }

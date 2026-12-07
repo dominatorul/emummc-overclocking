@@ -225,6 +225,15 @@ def print_stream(data, gprs, version):
             name = results[result & 0x7F] if (result & 0x7F) < len(results) else f'result {result}'
             print(f'  {khz / 1000:7.1f} MHz (SDR{khz // 2000}): measured {measured / 1000:7.2f} MHz, '
                   f'{name}' + (f', tap {tap}' if (result & 0x7F) >= 3 else '') + lost)
+        override = u64(data, ring + 12 * 8)
+        if override:
+            car = override & 0xFFFFFFFF
+            base = {0: 408000, 7: 998400}.get(car >> 29)
+            found = f'{base * 2 / ((car & 0xFF) + 2) / 1000:.2f} MHz' if base else 'unknown source'
+            print(f'  Horizon reprogrammed the SD clock {(override >> 32) & 0x7FFFFFFF} times; last found '
+                  f'CAR {car:08X} ({found}); last fix {"restored the step" if override >> 63 else "FAILED"}')
+        else:
+            print('  Horizon never reprogrammed the SD clock after the handoff')
         return
     count = gprs[3] >> 48
     capacity = (17 if version >= 35 else STREAM_SLOTS) * 2
