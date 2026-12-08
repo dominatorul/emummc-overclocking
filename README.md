@@ -24,8 +24,8 @@
 </div>
 
 A fork of [emuMMC](https://github.com/m4xw/emuMMC) that runs your SD card
-faster than Horizon does. Horizon reads at about 100 MB/s; this fork
-reaches **148–177 MB/s** with DDR200 cards and **115–119 MB/s** with any
+faster than Horizon does. Horizon reads at about 90 MB/s; this fork
+reaches **148–177 MB/s** with DDR200 cards and **115–177 MB/s** with any
 other card.
 
 <a href="https://dominatorul.github.io/sdbench-results/">
