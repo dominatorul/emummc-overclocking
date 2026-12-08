@@ -1,4 +1,27 @@
+<div align="center">
+
 # emummc-overclocking
+
+**Faster SD card access for emuMMC on the Nintendo Switch**
+
+[![Latest release](https://img.shields.io/github/v/release/dominatorul/emummc-overclocking?style=for-the-badge&color=2ea44f)](https://github.com/dominatorul/emummc-overclocking/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/dominatorul/emummc-overclocking/total?style=for-the-badge&color=blue)](https://github.com/dominatorul/emummc-overclocking/releases)
+[![Stars](https://img.shields.io/github/stars/dominatorul/emummc-overclocking?style=for-the-badge&color=yellow)](https://github.com/dominatorul/emummc-overclocking/stargazers)
+[![License: GPLv2](https://img.shields.io/github/license/dominatorul/emummc-overclocking?style=for-the-badge)](LICENSE)
+
+[![SDBench results](https://img.shields.io/badge/SDBench-results-8A2BE2?style=for-the-badge)](https://dominatorul.github.io/sdbench-results/)
+[![Issues](https://img.shields.io/github/issues/dominatorul/emummc-overclocking?style=for-the-badge)](https://github.com/dominatorul/emummc-overclocking/issues)
+[![Last commit](https://img.shields.io/github/last-commit/dominatorul/emummc-overclocking?style=for-the-badge)](https://github.com/dominatorul/emummc-overclocking/commits/main)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support_me-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/dominatorul)
+
+[Download](https://github.com/dominatorul/emummc-overclocking/releases/latest) ·
+[Which build](#which-build) ·
+[Install](#install) ·
+[Testing](#testing) ·
+[Results](https://dominatorul.github.io/sdbench-results/) ·
+[Report a problem](https://github.com/dominatorul/emummc-overclocking/issues/new?template=test-report.md)
+
+</div>
 
 A fork of [emuMMC](https://github.com/m4xw/emuMMC) that runs your SD card
 faster than Horizon does. Horizon reads at about 100 MB/s; this fork
@@ -96,7 +119,16 @@ The builds and their clocks are at the top of
 - **naehrwert** — Original Hekate SDMMC driver.
 - **jakibaki** — KIP injection proof of concept.
 - **switchbrew** and **devkitPro** — Toolchain and development resources.
-  
+
+## Support
+
+If this made your Switch faster, a star helps others find it. Tips keep
+development going:
+
+<a href="https://ko-fi.com/dominatorul"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" height="36"></a>
+
+[![Star History](https://api.star-history.com/svg?repos=dominatorul/emummc-overclocking&type=Date)](https://star-history.com/#dominatorul/emummc-overclocking&Date)
+
 ## License
 
 GPLv2. See [LICENSE](LICENSE).
