@@ -61,6 +61,8 @@ shows errors, restore your backup from a PC and go one row down.
 
 ## Install
 
+The emuMMC filesystem tables cover Horizon OS 1.0.0 through 23.6.0.
+
 1. Download a zip from the
    [latest release](https://github.com/dominatorul/emummc-overclocking/releases/latest).
 2. Back up `bootloader/sys/emummc.kipm` from your SD card.
