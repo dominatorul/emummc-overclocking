@@ -1,5 +1,11 @@
 # SDBench changelog
 
+## 1.2.5
+
+- Shows progress before SD card queries, emuMMC build detection and test-file cleanup.
+- Identifies current builds from the first 256 KiB of the KIPM. Reads the
+  rest when it needs to find a later marker or calculate a hash.
+
 ## 1.2.4
 
 - Names emummc-overclocking builds (`emuMMC driver: emummc-overclocking

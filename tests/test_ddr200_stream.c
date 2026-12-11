@@ -115,7 +115,7 @@ volatile Handle *sdmmc_das_handle;
 
 static t210_sdmmc_t regs = {.hcver = 3, .capareg = SDHCI_CAN_ADMA2,
     .hostctl2 = SDHCI_HOST_VERSION_4_EN | SDHCI_ADDRESSING_64BIT_EN};
-static sdmmc_t host = {.regs = &regs, .id = SDMMC_1, .divisor = 199680};
+static sdmmc_t host = {.regs = &regs, .id = SDMMC_1, .divisor = 199680, .t210b01 = 1};
 static sdmmc_storage_t card = {.sdmmc = &host, .has_sector_access = true, .sec_cnt = Sectors,
     .ddr = {.ready = true}};
 static u8 out[512 * 1024], expect[512 * 1024];
@@ -295,6 +295,14 @@ int main(void)
     for (u32 s = 0; s < 4096; s += 1024) fs_read(s, 1024);
     sdmmc_reset_private_dma();
     assert(!pending && !stream.half[0].blocks && !stream.half[1].blocks);
+
+    /* Erista reads the same data without issuing background commands. */
+    host.t210b01 = 0;
+    before = plain_reads;
+    issued_before = issued;
+    time_us += StreamPauseUs;
+    for (u32 s = 0; s < 8192; s += 1024) fs_read(s, 1024);
+    assert(plain_reads == before + 8 && issued == issued_before && !pending);
 
     puts("DDR200 stream overlaps sequential reads, keeps data exact, invalidates writes, waits for writes to go quiet and pauses after failures");
     return 0;

@@ -65,17 +65,25 @@ The emuMMC filesystem tables cover Horizon OS 1.0.0 through 23.6.0.
 
 1. Download a zip from the
    [latest release](https://github.com/dominatorul/emummc-overclocking/releases/latest).
-2. Back up `bootloader/sys/emummc.kipm` from your SD card.
+2. Back up `bootloader/sys/emummc.kipm` and any existing
+   `atmosphere/emummc.kip` from your SD card.
 3. Copy the zip's contents to the root of your SD card.
-4. Boot emuMMC from Hekate with an entry like:
+4. On **23.6.0**, launch `fusee.bin` from
+   [Atmosphère 1.12.3](https://github.com/Atmosphere-NX/Atmosphere/releases/tag/1.12.3)
+   with emuMMC enabled. Fusee loads `atmosphere/emummc.kip`.
+   Hekate 6.5.5 can launch the Fusee payload from its Payloads menu.
 
-   ```ini
-   [CFW on emuMMC]
-   pkg3=atmosphere/package3
-   emummcforce=1
-   ```
+For firmware supported by Hekate's direct boot, use an entry like this
+to load `bootloader/sys/emummc.kipm`.
 
-To go back, restore your `emummc.kipm` backup.
+```ini
+[CFW on emuMMC]
+pkg3=atmosphere/package3
+emummcforce=1
+```
+
+To go back, restore your backups. If you had no `atmosphere/emummc.kip`
+before installing, delete it to use the emuMMC bundled with Atmosphère.
 
 ## Testing
 
@@ -100,8 +108,8 @@ card and console.
 Needs devkitPro (devkitA64, libnx).
 
 ```sh
-python3 tools/build-variants.py v1.0.3          # every build, into out/
-python3 tools/build-variants.py v1.0.3 SDR142   # just one
+python3 tools/build-variants.py v1.0.4          # every build, into out/
+python3 tools/build-variants.py v1.0.4 SDR142   # just one
 sh tests/run.sh                                 # host tests
 ```
 

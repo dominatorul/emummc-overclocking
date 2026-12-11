@@ -30,11 +30,11 @@
 constexpr u64 KiB = 1024, MiB = 1024 * KiB;
 #ifdef SDBENCH_DEV
 // Developer build: a short read check, then a detailed write test.
-#define VERSION "1.2.4-dev"
+#define VERSION "1.2.5-dev"
 #define LOG_PATH "sdmc:/bench/sdbench-dev.log"
 constexpr u64 FixtureSize = 128 * MiB;
 #else
-#define VERSION "1.2.4"
+#define VERSION "1.2.5"
 #define LOG_PATH "sdmc:/bench/sdbench.log"
 constexpr u64 FixtureSize = 512 * MiB;
 #endif
@@ -226,6 +226,7 @@ static void RemoveTestFiles() {
 // The test file is written fresh every run, so each run starts from the
 // same state and never reads a file left by another version.
 static bool PrepareFixture() {
+    Print("Removing previous test files...\n");
     RemoveTestFiles();
     Print("Writing a fresh %llu MiB test file...\n", (unsigned long long)(FixtureSize / MiB));
     char p[FS_MAX_PATH] = FIXTURE_PATH;
@@ -594,35 +595,45 @@ static const KnownKip KnownKips[] = {
     {"a0154fcbd43dad6ef5d076e5565ed4a8216686aeab89b3107878f33d33a63d22", "stock emuMMC (Hekate 6.5.5)"},
 };
 
-// Names the emuMMC build Hekate loads: the version string newer builds
-// carry, else a known release hash, else the hash.
-static void PrintDriver() {
+static bool PrintDriverMarker(size_t size) {
     static const char *const markers[] = {"emummc-overclocking v", "emuMMC-DDR200 v"};
+    for (const char *marker : markers) {
+        const auto *hit = static_cast<const u8 *>(memmem(buffer, size, marker, strlen(marker)));
+        if (!hit)
+            continue;
+        const auto *end = static_cast<const u8 *>(memchr(hit, 0, buffer + size - hit));
+        if (end && end - hit < 64) {
+            Print("emuMMC driver: %s\n", reinterpret_cast<const char *>(hit));
+            return true;
+        }
+    }
+    return false;
+}
+
+// The KIPM and KIP in a release carry the same build name. Read the small
+// header region first and read the rest only for a later marker or a hash.
+static void PrintDriver() {
+    Print("Identifying emuMMC build...\n");
     FILE *f = fopen("sdmc:/bootloader/sys/emummc.kipm", "rb");
     if (!f) {
         Print("emuMMC driver: emummc.kipm not found\n");
         return;
     }
-    size_t size = fread(buffer, 1, MaxChunk, f);
-    bool whole = feof(f);
+    size_t size = fread(buffer, 1, 256 * KiB, f);
+    if (PrintDriverMarker(size)) {
+        fclose(f);
+        return;
+    }
+    if (!feof(f) && !ferror(f))
+        size += fread(buffer + size, 1, MaxChunk - size, f);
+    bool whole = feof(f) && !ferror(f);
     fclose(f);
     if (!whole || size == 0) {
         Print("emuMMC driver: emummc.kipm could not be read\n");
         return;
     }
-    const u8 *hit = nullptr;
-    for (const char *marker : markers)
-        if (!hit)
-            hit = static_cast<const u8 *>(memmem(buffer, size, marker, strlen(marker)));
-    if (hit) {
-        char name[64];
-        size_t n = 0;
-        while (n + 1 < sizeof(name) && hit + n < buffer + size && hit[n] >= 0x20 && hit[n] < 0x7F)
-            name[n] = hit[n], ++n;
-        name[n] = 0;
-        Print("emuMMC driver: %s\n", name);
+    if (PrintDriverMarker(size))
         return;
-    }
     u8 digest[SHA256_HASH_SIZE];
     sha256CalculateHash(digest, buffer, size);
     char hex[SHA256_HASH_SIZE * 2 + 1];
@@ -707,6 +718,7 @@ static void PrintHeader() {
     Print("=== SDBench " VERSION " | %s | HOS %u.%u.%u ===\n", date,
           HOSVER_MAJOR(v), HOSVER_MINOR(v), HOSVER_MICRO(v));
 
+    Print("Reading SD card information...\n");
     FsDeviceOperator op;
     if (R_SUCCEEDED(fsOpenDeviceOperator(&op))) {
         s64 user = 0, mode = -1;
@@ -1057,6 +1069,7 @@ int main() {
         Print("No SD file system or no memory for the %llu MiB buffer\n", (unsigned long long)(MaxChunk / MiB));
     else {
         RunBenchmarks();
+        Print("Removing test files...\n");
         RemoveTestFiles();
     }
 

@@ -2,11 +2,11 @@
 """Build every bus mode and clock, one SD card zip each.
 
 Run from the repository root with devkitA64 on PATH:
-    python3 tools/build-variants.py v1.0.3            # every variant
-    python3 tools/build-variants.py v1.0.3 SDR142     # only the ones named
+    python3 tools/build-variants.py v1.0.4            # every variant
+    python3 tools/build-variants.py v1.0.4 SDR142     # only the ones named
 
-Each zip is laid out like the SD card (bootloader/sys/emummc.kipm and
-switch/sdbench.nro) and is written to out/<version>-<type>.zip.
+Each zip contains the Hekate KIPM, Fusee KIP and SDBench at their SD card
+paths and is written to out/<version>-<type>.zip.
 
 Modes are named by MB/s, as the SD spec does. DDR moves data on both clock
 edges, so DDR200 runs the card at 199.68 MHz. SDR moves data on one edge,
@@ -69,11 +69,13 @@ def main():
         run('make', '-j', jobs, f'DDR200_VERSION={version} {name}', f'TEST_FLAGS={flags}',
             stdout=subprocess.DEVNULL)
         run(sys.executable, 'tools/package-build.py', stdout=subprocess.DEVNULL)
-        kipm = (root / 'emummc.kipm').read_bytes()
-        assert f'emummc-overclocking {version} {name}'.encode() in kipm
+        marker = f'emummc-overclocking {version} {name}'.encode()
+        assert marker in (root / 'emummc.kipm').read_bytes()
+        assert marker in (root / 'emummc_unpacked.kip').read_bytes()
         target = out / f'{version}-{name}.zip'
         with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as zf:
             zf.write('emummc.kipm', 'bootloader/sys/emummc.kipm')
+            zf.write('emummc_unpacked.kip', 'atmosphere/emummc.kip')
             zf.write('tools/sdbench/sdbench.nro', 'switch/sdbench.nro')
         print(f'{target.relative_to(root)}: {what}')
     run('make', 'clean', stdout=subprocess.DEVNULL)

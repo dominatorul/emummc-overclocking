@@ -394,6 +394,11 @@ static bool stream_covered(u32 sector, u32 blocks)
    without waiting for it. Every other path waits first. */
 int sdmmc_stream_read(sdmmc_storage_t *storage, Handle das, u32 sector, u32 blocks, void *out)
 {
+    /* Finish each command inside the FS call on Erista. This avoids leaving
+       the host busy between calls during sustained reads on those consoles. */
+    if (!storage->sdmmc->t210b01)
+        return sdmmc_storage_read(storage, sector, blocks, out);
+
     bool usable = out && blocks && storage->has_sector_access && storage->sdmmc->id == SDMMC_1 &&
         (u64)sector + blocks <= storage->sec_cnt && das && sdmmc_get_sd_inserted();
     if (!usable) {
